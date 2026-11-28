@@ -180,13 +180,18 @@
   #syncBar.warn { color: #ffd9d9; }
 
   /* 画面内の確認(アプリ内ブラウザでも必ず表示される) */
-  #modal { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
-  #modal[hidden] { display: none; }
-  #modal .box { background: #fff; border-radius: 10px; padding: 18px 16px; width: 100%; max-width: 420px; }
+  #modal, #editBox { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #modal[hidden], #editBox[hidden] { display: none; }
+  #modal .box, #editBox .box { background: #fff; border-radius: 10px; padding: 18px 16px; width: 100%; max-width: 420px; }
   #modalText { margin: 0 0 14px; font-size: 17px; font-weight: 700; white-space: pre-wrap; }
-  #modal .row { grid-template-columns: 1fr 1fr; }
+  #modal .row, #editBox .row.two { grid-template-columns: 1fr 1fr; }
+  #editBox .row.three { grid-template-columns: repeat(3, 1fr); margin-top: 6px; }
+  #editBox .seg button { height: 52px; font-size: 16px; }
+  #editBox h3 { margin: 0 0 4px; font-size: 18px; }
+  #editBox .two { margin-top: 14px; }
+  #editAmount { font-weight: 800; font-size: 17px; margin: 10px 0 0; }
   #modal .row.one { grid-template-columns: 1fr; }
-  #modal .btn { height: 60px; font-size: 17px; }
+  #modal .btn, #editBox .btn { height: 60px; font-size: 17px; }
 
   /* タブ */
   nav {
@@ -382,11 +387,39 @@
     <div id="setData">
     <h2>データ</h2>
     <p class="note" id="dataNote">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
+    <button type="button" class="btn wide" id="backupSave">バックアップを保存</button>
+    <button type="button" class="btn wide" id="backupLoad">バックアップから復元</button>
+    <input type="file" id="backupFile" accept=".json,application/json" hidden>
+    <p class="note">バックアップは、設定・経費・販売明細・天気・締めの内容を1つのファイルに保存します。復元すると、このスマホの今のデータはファイルの内容に置き換わります。</p>
+    <p id="backupMsg" class="note" role="status" aria-live="polite" style="font-weight:700"></p>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
     </div>
-    <p class="note" id="appVersion">バージョン: 2026-11-28 第19版</p>
+    <p class="note" id="offlineInfo"></p>
+    <p class="note" id="appVersion">バージョン: 2026-11-28 第20版</p>
   </section>
 </main>
+
+<div id="editBox" hidden role="dialog" aria-modal="true" aria-labelledby="editTitle">
+  <div class="box">
+    <h3 id="editTitle"></h3>
+    <p class="note" style="margin:0">時刻はそのままで、内容だけ直します。</p>
+    <label class="f">支払方法</label>
+    <div class="row seg three" id="editMethod">
+      <button type="button" data-m="現金">現金</button>
+      <button type="button" data-m="Square">Square</button>
+      <button type="button" data-m="無料">無料</button>
+    </div>
+    <label class="f" for="editQty">数量(杯)</label>
+    <input type="number" id="editQty" inputmode="numeric" min="1" max="999" step="1">
+    <label class="f" for="editMemo">メモ</label>
+    <input type="text" id="editMemo" maxlength="100" autocomplete="off">
+    <p id="editAmount" class="num"></p>
+    <div class="row two">
+      <button type="button" class="btn" id="editCancel">やめる</button>
+      <button type="button" class="btn fill" id="editSave">保存</button>
+    </div>
+  </div>
+</div>
 
 <div id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalText">
   <div class="box">
@@ -809,14 +842,9 @@
       l1.appendChild(el('span', 'a num', yen(r.amount)));
       var l2 = el('div', 'l2');
       l2.appendChild(el('span', 'memo', r.memo || ''));
-      var bm = el('button', 'mini', r.memo ? 'メモ編集' : 'メモ追加');
+      var bm = el('button', 'mini', '修正');
       bm.type = 'button';
-      bm.onclick = function () {
-        var v = prompt('メモ(' + describe({ ts: r.ts, method: r.method, qty: r.qty, amount: r.amount }) + ')', r.memo || '');
-        if (v === null) return;
-        r.memo = v.replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
-        save(); render();
-      };
+      bm.onclick = function () { openEdit(r); };
       var bd = el('button', 'mini del', '削除');
       bd.type = 'button';
       bd.onclick = function () {
@@ -1322,7 +1350,9 @@
   }
   function download(name, rows) {
     var text = '﻿' + rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n';
-    var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+    saveBlob(name, new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  }
+  function saveBlob(name, blob) {
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = name;
@@ -1362,6 +1392,108 @@
       navigator.clipboard.writeText(text).then(ok, fallback);
     } else { fallback(); }
   });
+
+  // ---------- 明細の修正(時刻はそのまま、支払方法・数量・メモを直す) ----------
+  var editId = null, editM = '現金';
+  function editTarget() { return state.sales.filter(function (x) { return x.id === editId; })[0]; }
+  // 修正後の金額:無料は0円。有料は元の単価(元が無料なら今の単価)×数量
+  function editAmountOf(r, method, qty) {
+    if (method === '無料') return 0;
+    var unit = r.method !== '無料' && r.qty > 0 ? r.amount / r.qty : state.settings.price;
+    return Math.round(unit * qty);
+  }
+  function editQtyValue() {
+    var n = Number($('editQty').value);
+    return isFinite(n) && n >= 1 && n <= 999 && Math.floor(n) === n ? n : null;
+  }
+  function paintEdit() {
+    var r = editTarget();
+    Array.prototype.forEach.call($('editMethod').children, function (b) { b.classList.toggle('on', b.dataset.m === editM); });
+    var q = editQtyValue();
+    $('editQty').style.borderColor = q === null ? 'var(--danger)' : '';
+    $('editAmount').textContent = !r || q === null ? '数量は1〜999の整数で入力してください' : '修正後の金額: ' + yen(editAmountOf(r, editM, q)) + '(修正前 ' + yen(r.amount) + ')';
+  }
+  function openEdit(r) {
+    editId = r.id; editM = r.method;
+    $('editTitle').textContent = hm(r.ts) + ' の記録を修正';
+    $('editQty').value = r.qty;
+    $('editMemo').value = r.memo || '';
+    $('editBox').hidden = false;
+    paintEdit();
+  }
+  function closeEdit() { editId = null; $('editBox').hidden = true; }
+  $('editMethod').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; editM = b.dataset.m; paintEdit(); });
+  $('editQty').addEventListener('input', paintEdit);
+  $('editCancel').addEventListener('click', closeEdit);
+  $('editSave').addEventListener('click', function () {
+    var r = editTarget(), q = editQtyValue();
+    if (!r) { closeEdit(); say('この記録は、他の端末ですでに削除されています。', true); render(); return; }
+    if (q === null) { $('editQty').focus(); return; }
+    var before = describe(r);
+    r.amount = editAmountOf(r, editM, q);
+    r.method = editM; r.qty = q;
+    r.memo = $('editMemo').value.replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
+    closeEdit();
+    save(); render();
+    say('修正しました: ' + describe(r) + '(修正前: ' + before + ')', false);
+  });
+
+  // ---------- バックアップと復元 ----------
+  function backupSay(text, isErr) { $('backupMsg').textContent = text; $('backupMsg').style.color = isErr ? 'var(--danger)' : ''; }
+  $('backupSave').addEventListener('click', function () {
+    var data = { app: 'event-sales', format: 1, exportedAt: Date.now(), settings: state.settings, expenses: state.expenses,
+      sales: state.sales, weather: state.weather, counted: state.counted, sqActual: state.sqActual, endedAt: state.endedAt, confirmed: state.confirmed };
+    saveBlob('販売記録バックアップ_' + stamp() + '.json', new Blob([JSON.stringify(data)], { type: 'application/json' }));
+    backupSay('バックアップを保存しました(販売' + state.sales.length + '件・天気' + state.weather.length + '件)。ファイルは「ファイル」アプリやダウンロードフォルダに入ります。', false);
+  });
+  $('backupLoad').addEventListener('click', function () {
+    if (state.sync) { backupSay('共有中は復元できません。全員のデータを書き換えてしまうためです。先に「共有をやめる」を押してください。', true); return; }
+    $('backupFile').value = '';
+    $('backupFile').click();
+  });
+  $('backupFile').addEventListener('change', function () {
+    var f = this.files && this.files[0], input = this;
+    if (!f) return;
+    var fr = new FileReader();
+    fr.onloadend = function () { input.value = ''; }; // 同じファイルをもう一度選べるようにする
+    fr.onerror = function () { backupSay('ファイルを読めませんでした。', true); };
+    fr.onload = function () {
+      var d = null;
+      try { d = JSON.parse(String(fr.result)); } catch (e) {}
+      if (!d || d.app !== 'event-sales' || !Array.isArray(d.sales) || !Array.isArray(d.weather)) { backupSay('このアプリのバックアップファイルではありません。「販売記録バックアップ_…」という名前のファイルを選んでください。', true); return; }
+      if (state.sync) { backupSay('共有中は復元できません。', true); return; }
+      var sales = [], weather = [];
+      d.sales.forEach(function (v) { var r = v && v.id ? fromRemote('sales', String(v.id), v) : null; if (r) { if (r.dev === '-') r.dev = state.dev.id; sales.push(r); } });
+      d.weather.forEach(function (v) { var r = v && v.id ? fromRemote('weather', String(v.id), v) : null; if (r) weather.push(r); });
+      var when = d.exportedAt ? ymd(d.exportedAt) + ' ' + hm(d.exportedAt) : '日時不明';
+      modal('バックアップ(' + when + ' 保存、販売' + sales.length + '件・天気' + weather.length + '件)から復元しますか?\n\nこのスマホの今のデータ(販売' + state.sales.length + '件・天気' + state.weather.length + '件、設定・経費)は、バックアップの内容に置き換わります。', '復元する', 'やめる').then(function (yes) {
+        if (!yes) { backupSay('復元をやめました。', false); return; }
+        state.sales = sales; state.weather = weather;
+        state.settings = normSettings(d.settings);
+        state.expenses = normExpenses(d.expenses);
+        state.counted = d.counted != null ? String(d.counted) : '';
+        state.sqActual = d.sqActual != null ? String(d.sqActual) : '';
+        state.endedAt = typeof d.endedAt === 'number' ? d.endedAt : null;
+        state.confirmed = normConfirmed(d.confirmed);
+        save(); refreshInputs(); render();
+        backupSay('復元しました(販売' + sales.length + '件・天気' + weather.length + '件)。', false);
+      });
+    };
+    fr.readAsText(f);
+  });
+
+  // ---------- 電波がなくても開けるようにする ----------
+  (function () {
+    var info = $('offlineInfo');
+    var canUse = 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+    if (!canUse) { info.textContent = '電波なしでの起動: この開き方では使えません(公開URLから開くと使えます)。'; return; }
+    info.textContent = '電波なしでの起動: 準備しています…';
+    navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; }).then(function () {
+      info.textContent = '電波なしでの起動: 準備できています(一度開いたスマホでは、電波がなくてもこの画面を開けます)。';
+    }).catch(function () { info.textContent = '電波なしでの起動: 準備できませんでした(電波のある場所で開き直してください)。'; });
+    // 保存データをブラウザに自動で消されにくくする(対応ブラウザのみ)
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (e) {}
+  })();
 
   // 全削除
   $('wipe').addEventListener('click', function () {
