@@ -65,6 +65,12 @@
     width: 100%; height: 50px; padding: 0 12px; font-size: 18px;
     border: 2px solid var(--ink); border-radius: 8px; background: #fff;
   }
+  /* iPhoneでは時刻入力が枠からはみ出すため、他の入力欄と同じ幅・左寄せにそろえる */
+  input[type=time] {
+    -webkit-appearance: none; appearance: none; display: block;
+    min-width: 0; max-width: 100%; line-height: 46px; text-align: left;
+  }
+  input[type=time]::-webkit-date-and-time-value { text-align: left; margin: 0; }
   #memo { margin: 10px 0; }
 
   /* 記録ボタン */
@@ -280,13 +286,16 @@
       <dt>現金売上</dt><dd class="num" id="cCash"></dd>
       <dt>現金の理論残高</dt><dd class="num big" id="cTheory"></dd>
     </dl>
-    <label class="f" for="counted">実際に数えた額(円)</label>
-    <input type="number" id="counted" inputmode="numeric" min="0" step="1" placeholder="例: 135000">
+    <div id="closeInputs">
+      <label class="f" for="counted">実際に数えた額(円)</label>
+      <input type="number" id="counted" inputmode="numeric" min="0" step="1" placeholder="例: 135000">
+      <label class="f" for="sqActual">Square手数料の実額(円) <span>任意・Square管理画面の手数料合計</span></label>
+      <input type="number" id="sqActual" inputmode="numeric" min="0" step="1" placeholder="未入力なら率で概算">
+    </div>
+    <p class="note" id="closeNote" hidden style="font-weight:700;color:var(--ink);font-size:15px;margin-top:12px">「実際に数えた額」と「Square手数料の実額」の入力には、発行元の許可が必要です。</p>
     <dl class="kv" style="margin-top:10px">
       <dt>差額(実際 − 理論)</dt><dd class="num big" id="cDiff">—</dd>
     </dl>
-    <label class="f" for="sqActual">Square手数料の実額(円) <span>任意・Square管理画面の手数料合計</span></label>
-    <input type="number" id="sqActual" inputmode="numeric" min="0" step="1" placeholder="未入力なら率で概算">
     <p class="note" id="sqActualNote"></p>
     <button type="button" class="btn fill wide" id="confirmBtn">集計を確定</button>
     <div id="final" hidden>
@@ -359,7 +368,7 @@
       <div id="ownerBox" hidden>
         <label class="f">参加者 <span>このスマホ(発行元)にだけ表示</span></label>
         <ul class="list" id="members" style="margin-top:6px"></ul>
-        <p class="note">「設定を許可」した参加者だけに、設定タブの内容(単価・原価・経費など)と全データ削除が表示されます。</p>
+        <p class="note">「設定を許可」した参加者だけに、設定タブの内容(単価・原価・経費など)、全データ削除、締めの入力欄(実際に数えた額・Square手数料の実額)が表示されます。</p>
       </div>
       <button type="button" class="btn wide" id="syncNow">今すぐ同期</button>
       <button type="button" class="btn danger wide" id="syncStop">共有をやめる(この端末のデータは残す)</button>
@@ -371,7 +380,7 @@
     <p class="note" id="dataNote">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
     </div>
-    <p class="note" id="appVersion">バージョン: 2026-11-28 第14版</p>
+    <p class="note" id="appVersion">バージョン: 2026-11-28 第15版</p>
   </section>
 </main>
 
@@ -1653,6 +1662,7 @@
     bar.hidden = !on;
     $('syncForm').hidden = on; $('syncOn').hidden = !on;
     $('setMain').hidden = !allowed; $('setData').hidden = !allowed; $('permNote').hidden = allowed;
+    $('closeInputs').hidden = !allowed; $('closeNote').hidden = allowed; // 締めの入力欄も許可制
     $('ownerBox').hidden = !isOwner();
     $('syncLink').hidden = !(on && (isOwner() || !state.sync.owner));
     if ($('syncLink').hidden) $('syncLinkText').hidden = true;
