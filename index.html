@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>販売記録</title>
+<style>
+  :root {
+    --ink: #111111;
+    --sub: #444444;
+    --line: #c9c9c9;
+    --pale: #f2f3f5;
+    --navy: #1F3864;
+    --danger: #a11212;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: #ffffff;
+    color: var(--ink);
+    font-family: "Yu Gothic", "游ゴシック", YuGothic, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    font-size: 17px;
+    line-height: 1.5;
+    font-weight: 500;
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  button, input, select { font: inherit; color: inherit; }
+  button { touch-action: manipulation; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* 上部サマリー */
+  #summary {
+    position: sticky; top: 0; z-index: 5;
+    background: var(--navy); color: #ffffff;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 8px;
+  }
+  #summary .lbl { font-size: 12px; font-weight: 700; opacity: .9; }
+  #summary .val { font-size: 23px; font-weight: 800; line-height: 1.2; white-space: nowrap; }
+  #summary .det { font-size: 12px; white-space: nowrap; }
+  #summary .warn { color: #ffd9d9; }
+
+  main { padding: 12px 12px 0; max-width: 560px; margin: 0 auto; }
+  section.tab { display: none; }
+  section.tab.on { display: block; }
+  h2 {
+    font-size: 15px; margin: 20px 0 8px; padding: 6px 10px;
+    background: var(--navy); color: #fff; font-weight: 700;
+  }
+  h2:first-child { margin-top: 0; }
+  .note { font-size: 13px; color: var(--sub); margin: 6px 0; }
+
+  /* 数量 */
+  .row { display: grid; gap: 8px; }
+  .qty { grid-template-columns: repeat(4, 1fr); }
+  .qty button, .wx button {
+    height: 56px; font-size: 20px; font-weight: 800;
+    background: #fff; border: 2px solid var(--ink); border-radius: 8px;
+  }
+  .qty button.on, .wx button.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+
+  input[type=text], input[type=number], input[type=time] {
+    width: 100%; height: 50px; padding: 0 12px; font-size: 18px;
+    border: 2px solid var(--ink); border-radius: 8px; background: #fff;
+  }
+  #memo { margin: 10px 0; }
+
+  /* 記録ボタン */
+  .pay { grid-template-columns: 1fr 1fr; }
+  .pay button {
+    min-height: 88px; border-radius: 10px; border: 3px solid var(--navy);
+    font-size: 24px; font-weight: 800; line-height: 1.2;
+  }
+  .pay button small { display: block; font-size: 14px; font-weight: 700; }
+  .pay .cash, .pay .sq { background: var(--navy); color: #fff; }
+  .pay .free { grid-column: 1 / -1; background: #fff; color: var(--navy); }
+  .pay button:active, .pay button.flash { background: #000; border-color: #000; color: #fff; }
+
+  #undo {
+    width: 100%; height: 56px; margin-top: 10px; font-size: 18px; font-weight: 800;
+    background: #fff; color: var(--danger); border: 2px solid var(--danger); border-radius: 8px;
+  }
+  #undo:disabled { color: #999; border-color: #bbb; }
+  #msg {
+    min-height: 26px; margin: 8px 0 0; font-size: 15px; font-weight: 700;
+  }
+  #msg.undo { color: var(--danger); }
+
+  /* 天気 */
+  .wx { grid-template-columns: repeat(3, 1fr); }
+  .wxin { grid-template-columns: 1fr 1fr; margin-top: 8px; align-items: center; }
+  .btn {
+    height: 50px; padding: 0 14px; font-size: 16px; font-weight: 800;
+    background: #fff; border: 2px solid var(--navy); color: var(--navy); border-radius: 8px;
+  }
+  .btn.fill { background: var(--navy); color: #fff; }
+  .btn.wide { width: 100%; margin-top: 8px; }
+  .btn.danger { border-color: var(--danger); color: var(--danger); }
+
+  #wxMsg { min-height: 22px; margin: 8px 0 0; font-size: 15px; font-weight: 700; }
+  #wxMsg.err { color: var(--danger); }
+  .src { font-size: 12px; font-weight: 700; color: var(--sub); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; margin-left: 6px; }
+
+  /* 明細 */
+  ul.list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  ul.list li { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  .l1 { display: flex; align-items: center; gap: 8px; }
+  .l1 .t { font-weight: 800; width: 3.2em; }
+  .l1 .m { flex: 1; font-weight: 700; }
+  .l1 .a { font-weight: 800; }
+  .l2 { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .l2 .memo { flex: 1; font-size: 15px; color: var(--sub); word-break: break-all; }
+  .mini {
+    height: 38px; padding: 0 10px; font-size: 14px; font-weight: 700;
+    background: #fff; border: 1.5px solid var(--ink); border-radius: 6px; white-space: nowrap;
+  }
+  .mini.del { border-color: var(--danger); color: var(--danger); }
+  .empty { color: var(--sub); font-size: 15px; padding: 10px 0; }
+
+  /* 表 */
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { padding: 7px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th { background: var(--pale); font-size: 12px; font-weight: 700; border-bottom: 2px solid var(--ink); }
+  th:first-child, td:first-child { text-align: left; font-weight: 800; position: sticky; left: 0; background: #fff; }
+  th:first-child { background: var(--pale); }
+  td.c { text-align: center; }
+  tr.total td { font-weight: 800; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
+
+  dl.kv { margin: 0; display: grid; grid-template-columns: 1fr auto; row-gap: 6px; align-items: center; }
+  dl.kv dt { font-weight: 700; }
+  dl.kv dd { margin: 0; font-weight: 800; font-size: 19px; text-align: right; }
+  dl.kv .big { font-size: 24px; }
+  .neg { color: var(--danger); }
+
+  label.f { display: block; margin: 12px 0 0; font-weight: 700; font-size: 15px; }
+  label.f span { font-weight: 500; color: var(--sub); font-size: 13px; }
+
+  textarea {
+    width: 100%; height: 230px; margin-top: 8px; padding: 10px; font: inherit; font-size: 14px;
+    border: 1.5px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--pale);
+  }
+
+  /* グラフ */
+  #chart { display: block; width: 100%; height: 270px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; font-weight: 700; margin-top: 4px; }
+  .legend i { display: inline-block; vertical-align: middle; margin-right: 6px; }
+  .legend .bar { width: 14px; height: 14px; background: var(--navy); border-radius: 2px; }
+  .legend .line { width: 22px; height: 0; border-top: 3px solid var(--ink); }
+
+  /* 利益・確定 */
+  dl.kv dt small { display: block; font-weight: 500; font-size: 13px; color: var(--sub); }
+  dl.kv .sep { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: 4px 0; }
+  .seg { grid-template-columns: 1fr 1fr; }
+  .seg button {
+    height: 56px; font-size: 18px; font-weight: 800;
+    background: #fff; border: 2px solid var(--ink); border-radius: 8px;
+  }
+  .seg button.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+  .exp { display: grid; grid-template-columns: 1.3fr 1fr auto; gap: 6px; margin-top: 8px; align-items: center; }
+  .exp input { padding: 0 8px; }
+  .exp .mini { height: 50px; }
+  #final { margin-top: 12px; border: 2px solid var(--navy); border-radius: 8px; padding: 10px 12px; }
+  #final h3 { margin: 0 0 6px; font-size: 16px; color: var(--navy); }
+  #final table td { white-space: normal; }
+  #final table td:first-child { position: static; font-weight: 700; }
+  #final table td:last-child { font-weight: 800; white-space: nowrap; }
+  #finalWarn { color: var(--danger); font-weight: 700; font-size: 14px; margin: 6px 0 0; }
+
+  /* タブ */
+  nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    background: #fff; border-top: 2px solid var(--ink);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  nav button {
+    height: 62px; font-size: 16px; font-weight: 800; background: #fff; border: 0;
+    border-top: 5px solid transparent; color: var(--sub);
+  }
+  nav button.on { color: var(--navy); border-top-color: var(--navy); background: var(--pale); }
+</style>
+</head>
+<body>
+
+<header id="summary">
+  <div><div class="lbl">合計杯数</div><div class="val num" id="sCups">0杯</div><div class="det num" id="sCupsDet">有料0 / 無料0</div></div>
+  <div><div class="lbl">合計売上(税込)</div><div class="val num" id="sSales">0円</div><div class="det num" id="sSalesDet">現金0 / Sq 0</div></div>
+  <div><div class="lbl">残り杯数</div><div class="val num" id="sLeft">—</div><div class="det num" id="sLeftDet">用意 未設定</div></div>
+</header>
+
+<main>
+  <!-- 記録 -->
+  <section class="tab on" id="tab-rec">
+    <div class="row qty" id="qty">
+      <button type="button" data-q="1" class="on">1</button>
+      <button type="button" data-q="2">2</button>
+      <button type="button" data-q="3">3</button>
+      <button type="button" data-q="5">5</button>
+    </div>
+    <input type="text" id="memo" placeholder="メモ(任意)" maxlength="100" autocomplete="off" enterkeyhint="done">
+    <div class="row pay">
+      <button type="button" class="cash" data-m="現金">現金<small id="pCash"></small></button>
+      <button type="button" class="sq" data-m="Square">Square<small id="pSq"></small></button>
+      <button type="button" class="free" data-m="無料">無料(試食・関係者)<small id="pFree"></small></button>
+    </div>
+    <button type="button" id="undo">取り消し(直前の1件)</button>
+    <p id="msg" role="status" aria-live="polite"></p>
+
+    <h2>販売終了・気温のまとめ取得</h2>
+    <p class="note" id="endInfo" style="font-weight:700;color:var(--ink);font-size:15px"></p>
+    <button type="button" class="btn fill wide" id="endBtn" style="margin-top:0;height:56px">販売終了(気温をまとめて取得)</button>
+    <p id="endMsg" role="status" aria-live="polite" style="min-height:22px;margin:8px 0 0;font-size:15px;font-weight:700"></p>
+    <p class="note">イベント開始時刻(設定で変更可)から販売終了までの天気・気温を1回の通信でまとめて取得し、販売1件ごとにその時刻の値を記録します。販売中は通信しません。残りが0杯になったときも自動で行います。</p>
+
+    <h2>天気・気温</h2>
+    <button type="button" class="btn fill wide" id="wxFetch" style="margin-top:0;height:56px">気温を取得(自動)</button>
+    <p id="wxMsg" role="status" aria-live="polite"></p>
+    <p class="note">いまの天気・気温を1件記録します。</p>
+    <p class="note" id="wxManualLbl">手入力する場合:天気を選び、気温を入れて「天気を記録」</p>
+    <div class="row wx" id="wx">
+      <button type="button" data-w="晴">晴</button>
+      <button type="button" data-w="曇">曇</button>
+      <button type="button" data-w="雨">雨</button>
+    </div>
+    <div class="row wxin">
+      <input type="number" id="temp" inputmode="decimal" step="0.1" placeholder="気温 ℃">
+      <button type="button" class="btn fill" id="wxAdd">天気を記録</button>
+    </div>
+    <button type="button" class="btn wide" id="wxCancel" hidden>修正をやめる</button>
+    <ul class="list" id="wxList" style="margin-top:8px"></ul>
+
+    <h2>明細(新しい順)</h2>
+    <ul class="list" id="list"></ul>
+  </section>
+
+  <!-- 集計 -->
+  <section class="tab" id="tab-sum">
+    <h2>グラフ(時間帯別売上・累積売上)</h2>
+    <canvas id="chart" role="img" aria-label="時間帯別売上の棒グラフと累積売上の折れ線グラフ"></canvas>
+    <div class="legend">
+      <span><i class="bar"></i>時間帯別売上(左軸)</span>
+      <span><i class="line"></i>累積売上(右軸)</span>
+    </div>
+    <p class="note" id="chartNote"></p>
+
+    <h2>時間帯別</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>時間帯</th><th>杯数</th><th>売上(円)</th><th>現金(円)</th><th>Square(円)</th><th>無料(杯)</th><th>天気</th><th>気温</th><th>累積売上(円)</th>
+        </tr></thead>
+        <tbody id="hourly"></tbody>
+      </table>
+    </div>
+    <p class="note">金額はすべて税込。天気・気温はその時間帯の最後の記録。表は横にスクロールできます。</p>
+
+    <h2>利益</h2>
+    <dl class="kv" id="profit"></dl>
+    <p class="note" id="profitNote"></p>
+
+    <h2>締め</h2>
+    <dl class="kv">
+      <dt>釣り銭準備額</dt><dd class="num" id="cFloat"></dd>
+      <dt>現金売上</dt><dd class="num" id="cCash"></dd>
+      <dt>現金の理論残高</dt><dd class="num big" id="cTheory"></dd>
+    </dl>
+    <label class="f" for="counted">実際に数えた額(円)</label>
+    <input type="number" id="counted" inputmode="numeric" min="0" step="1" placeholder="例: 135000">
+    <dl class="kv" style="margin-top:10px">
+      <dt>差額(実際 − 理論)</dt><dd class="num big" id="cDiff">—</dd>
+    </dl>
+    <label class="f" for="sqActual">Square手数料の実額(円) <span>任意・Square管理画面の手数料合計</span></label>
+    <input type="number" id="sqActual" inputmode="numeric" min="0" step="1" placeholder="未入力なら率で概算">
+    <p class="note" id="sqActualNote"></p>
+    <button type="button" class="btn fill wide" id="confirmBtn">集計を確定</button>
+    <div id="final" hidden>
+      <h3 id="finalTitle"></h3>
+      <table><tbody id="finalBody"></tbody></table>
+      <p id="finalWarn" hidden>確定後に記録や設定が変わっています。もう一度「集計を確定」を押してください。</p>
+    </div>
+
+    <h2>出力</h2>
+    <button type="button" class="btn fill wide" id="copy">集計文をコピー(LINE用)</button>
+    <textarea id="report" readonly aria-label="集計文"></textarea>
+    <button type="button" class="btn wide" id="csvAll">CSV書き出し(販売明細+天気)</button>
+    <p class="note">販売明細と天気の記録を、時刻順に1つのファイルにまとめて書き出します(「種別」列で区別)。</p>
+    <p id="msg2" class="note" role="status" aria-live="polite"></p>
+  </section>
+
+  <!-- 設定 -->
+  <section class="tab" id="tab-set">
+    <h2>設定</h2>
+    <label class="f" for="setPrice">単価(税込・円)</label>
+    <input type="number" id="setPrice" inputmode="numeric" min="0" step="1">
+    <p class="note">変更後の記録から反映。記録済みの明細の金額は変わりません。</p>
+    <label class="f" for="setStock">用意した杯数</label>
+    <input type="number" id="setStock" inputmode="numeric" min="0" step="1" placeholder="例: 200">
+    <label class="f" for="setFloat">釣り銭準備額(円)</label>
+    <input type="number" id="setFloat" inputmode="numeric" min="0" step="1">
+    <label class="f" for="setStart">イベント開始時刻</label>
+    <input type="time" id="setStart" step="60">
+    <p class="note">この時刻を販売開始として扱い、気温のまとめ取得もこの時刻から行います(1杯目を待たずに自動で開始)。</p>
+
+    <h2>利益計算用</h2>
+    <label class="f" for="setCost">1杯あたり原価(税込・円)</label>
+    <input type="number" id="setCost" inputmode="numeric" min="0" step="1">
+    <label class="f" for="setSqRate">Square決済手数料率(%)</label>
+    <div class="row seg" id="sqPreset" style="grid-template-columns:repeat(3,1fr)">
+      <button type="button" data-r="0">なし</button>
+      <button type="button" data-r="2.5">2.5%</button>
+      <button type="button" data-r="3.25">3.25%</button>
+    </div>
+    <input type="number" id="setSqRate" inputmode="decimal" min="0" max="100" step="0.01" placeholder="その他の率を直接入力" style="margin-top:8px">
+    <p class="note">Squareで受けた売上にこの率をかけ、最終利益から差し引きます(決済1件ごとに1円未満を切り捨て)。決済の種類で率が違う場合は、多いほうの率を選んでおけば概算になります。正確な金額は、集計タブの「締め」でSquare管理画面の手数料合計を入力すると、そちらが優先されます。</p>
+    <label class="f">余りの扱い</label>
+    <div class="row seg" id="leftover">
+      <button type="button" data-v="discard">廃棄</button>
+      <button type="button" data-v="takehome">持ち帰り</button>
+    </div>
+    <p class="note">廃棄:用意した杯数すべてを原価に計上。持ち帰り:出した杯数(有料+無料)だけを原価に計上。</p>
+    <label class="f">その他経費(税込・円) <span>出店料、容器、氷、交通費など</span></label>
+    <div id="expRows"></div>
+    <button type="button" class="btn wide" id="expAdd">経費の行を追加</button>
+    <dl class="kv" style="margin-top:10px"><dt>その他経費 合計</dt><dd class="num" id="expTotal"></dd></dl>
+
+    <h2>データ</h2>
+    <p class="note">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
+    <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
+  </section>
+</main>
+
+<nav>
+  <button type="button" data-tab="rec" class="on">記録</button>
+  <button type="button" data-tab="sum">集計・グラフ</button>
+  <button type="button" data-tab="set">設定</button>
+</nav>
+
+<script>
+(function () {
+  'use strict';
+  var KEY = 'eventSales.v1';
+  var HOURS = [10, 11, 12, 13, 14, 15, 16];
+  var METHODS = ['現金', 'Square', '無料'];
+  var DEFAULTS = { price: 1000, stock: 0, float: 100000, cost: 0 };
+
+  var state = load();
+  var qty = 1;
+  var wxSel = '';
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------- 保存 ----------
+  function load() {
+    var s = { settings: {}, sales: [], weather: [], counted: '', expenses: null, confirmed: null, endedAt: null, sqActual: '' };
+    try {
+      var raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (raw && typeof raw === 'object') {
+        if (Array.isArray(raw.sales)) s.sales = raw.sales;
+        if (Array.isArray(raw.weather)) s.weather = raw.weather;
+        if (raw.settings && typeof raw.settings === 'object') s.settings = raw.settings;
+        if (raw.counted != null) s.counted = String(raw.counted);
+        if (typeof raw.endedAt === 'number') s.endedAt = raw.endedAt;
+        if (raw.sqActual != null) s.sqActual = String(raw.sqActual);
+        if (Array.isArray(raw.expenses)) s.expenses = raw.expenses;
+        if (raw.confirmed && Array.isArray(raw.confirmed.lines)) s.confirmed = raw.confirmed;
+      }
+    } catch (e) { /* 壊れたデータは無視して初期状態 */ }
+    for (var k in DEFAULTS) {
+      var v = Number(s.settings[k]);
+      s.settings[k] = (isFinite(v) && v >= 0 && s.settings[k] !== '' && s.settings[k] != null) ? Math.floor(v) : DEFAULTS[k];
+    }
+    // 旧形式(その他経費が1つの金額)からの引き継ぎ
+    if (!s.expenses) {
+      var old = Math.floor(Number(s.settings.expense));
+      s.expenses = old > 0 ? [{ id: newId(), name: 'その他経費', amount: old }] : [];
+    }
+    delete s.settings.expense;
+    s.expenses = s.expenses.filter(function (e) { return e && typeof e === 'object'; }).map(function (e) {
+      var a = Math.floor(Number(e.amount));
+      return { id: e.id || newId(), name: String(e.name || ''), amount: isFinite(a) && a > 0 ? a : 0 };
+    });
+    if (s.settings.leftover !== 'takehome') s.settings.leftover = 'discard';
+    var rate = Number(s.settings.sqRate);
+    s.settings.sqRate = isFinite(rate) && rate > 0 && rate <= 100 ? Math.round(rate * 100) / 100 : 0;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.settings.start || '')) s.settings.start = '10:00';
+    return s;
+  }
+  function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
+    catch (e) { alert('保存に失敗しました。ブラウザの空き容量やプライベートモードを確認してください。'); return false; }
+  }
+
+  // ---------- 表示用 ----------
+  function yen(n) { return Number(n).toLocaleString('ja-JP') + '円'; }
+  function num(n) { return Number(n).toLocaleString('ja-JP'); }
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function hm(ts) { var d = new Date(ts); return p2(d.getHours()) + ':' + p2(d.getMinutes()); }
+  function ymd(ts) { var d = new Date(ts); return d.getFullYear() + '/' + p2(d.getMonth() + 1) + '/' + p2(d.getDate()); }
+  function hms(ts) { var d = new Date(ts); return hm(ts) + ':' + p2(d.getSeconds()); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function label(m) { return m === '無料' ? '無料' : m; }
+  function describe(r) {
+    return hm(r.ts) + ' ' + label(r.method) + ' ' + r.qty + '杯 ' + yen(r.amount) + (r.memo ? '「' + r.memo + '」' : '');
+  }
+
+  // ---------- 集計 ----------
+  function blank() { return { cups: 0, sales: 0, cash: 0, sq: 0, cashCups: 0, sqCups: 0, free: 0 }; }
+  function add(b, r) {
+    b.cups += r.qty; b.sales += r.amount;
+    if (r.method === '現金') { b.cash += r.amount; b.cashCups += r.qty; }
+    else if (r.method === 'Square') { b.sq += r.amount; b.sqCups += r.qty; }
+    else { b.free += r.qty; }
+  }
+  function calc() {
+    var total = blank(), byHour = {}, other = blank();
+    HOURS.forEach(function (h) { byHour[h] = blank(); });
+    state.sales.forEach(function (r) {
+      add(total, r);
+      var h = new Date(r.ts).getHours();
+      add(byHour[h] || other, r);
+    });
+    var wxByHour = {};
+    state.weather.slice().sort(function (a, b) { return a.ts - b.ts; }).forEach(function (w) {
+      wxByHour[new Date(w.ts).getHours()] = w; // その時間帯の最後の記録
+    });
+    var s = state.settings;
+    var paid = total.cups - total.free;
+    var hasStock = s.stock > 0;
+    var leftCups = hasStock ? Math.max(s.stock - total.cups, 0) : 0;
+    // 原価に計上する杯数:廃棄=用意した杯数 / 持ち帰り=出した杯数(有料+無料)
+    // 用意した杯数が未設定、または出した杯数より少ないときは出した杯数で計算する
+    var discard = s.leftover === 'discard';
+    var stockShort = discard && s.stock < total.cups;
+    var costCups = discard && !stockShort ? s.stock : total.cups;
+    var paidCost = paid * s.cost;
+    var gross = total.sales - paidCost;
+    var costTotal = costCups * s.cost;
+    var expTotal = state.expenses.reduce(function (a, e) { return a + e.amount; }, 0);
+    // Square手数料:決済(記録)1件ごとに 金額×率 の1円未満を切り捨てて合計(率は1/100%単位の整数で計算し、誤差を出さない)
+    var sqEst = state.sales.reduce(function (a, r) {
+      return a + (r.method === 'Square' ? Math.floor(r.amount * Math.round(s.sqRate * 100) / 10000) : 0);
+    }, 0);
+    // 実額(締めで入力)があればそちらを優先
+    var act = state.sqActual === '' ? NaN : Math.floor(Number(state.sqActual));
+    var sqIsActual = isFinite(act) && act >= 0;
+    var sqFee = sqIsActual ? act : sqEst;
+    var fin = total.sales - costTotal - expTotal - sqFee;
+    return {
+      total: total, byHour: byHour, other: other, wxByHour: wxByHour, paid: paid,
+      left: s.stock - total.cups,
+      theory: s.float + total.cash,
+      hasStock: hasStock, discard: discard, stockShort: stockShort,
+      paidCost: paidCost, gross: gross, grossRate: total.sales > 0 ? gross / total.sales : null,
+      costCups: costCups, costTotal: costTotal, expTotal: expTotal, sqFee: sqFee, sqEst: sqEst, sqIsActual: sqIsActual,
+      profit: fin, profitRate: total.sales > 0 ? fin / total.sales : null,
+      leftCups: leftCups, leftCost: leftCups * s.cost
+    };
+  }
+  function pct(r) { return r === null ? '—' : (Math.round(r * 1000) / 10).toFixed(1) + '%'; }
+  function syen(n) { return n < 0 ? '−' + yen(-n) : yen(n || 0); }
+  function costBasis(c) {
+    var s = state.settings;
+    return (c.discard ? (c.stockShort ? '廃棄・出した杯数 ' : '廃棄・用意した ') : '持ち帰り・出した ') + num(c.costCups) + '杯×' + num(s.cost) + '円';
+  }
+  function expItems() {
+    return state.expenses.filter(function (e) { return e.amount > 0; });
+  }
+  function diffText(c) {
+    if (state.counted === '' || !isFinite(Number(state.counted))) return null;
+    var diff = Math.round(Number(state.counted)) - c.theory;
+    return { diff: diff, text: (diff > 0 ? '+' : diff < 0 ? '−' : '') + yen(Math.abs(diff)) + (diff === 0 ? '(一致)' : diff > 0 ? '(過剰)' : '(不足)') };
+  }
+  // 「集計を確定」で締めにまとめて表示する内容
+  function summaryLines(c) {
+    var t = c.total, d = diffText(c);
+    return [
+      ['合計杯数', num(t.cups) + '杯(有料' + num(c.paid) + ' / 無料' + num(t.free) + ')'],
+      ['売上(税込)', yen(t.sales)],
+      ['うち現金', yen(t.cash)],
+      ['うちSquare', yen(t.sq)],
+      ['現金の理論残高', yen(c.theory)],
+      ['実際に数えた額', d ? yen(Math.round(Number(state.counted))) : '未入力'],
+      ['差額(実際 − 理論)', d ? d.text : '—'],
+      ['粗利', syen(c.gross)],
+      ['粗利率', pct(c.grossRate)],
+      ['原価(' + costBasis(c) + ')', syen(-c.costTotal)],
+      ['その他経費合計', syen(-c.expTotal)],
+      ['Square手数料(' + (c.sqIsActual ? '実額' : state.settings.sqRate + '%・概算') + ')', syen(-c.sqFee)],
+      ['最終利益', syen(c.profit)],
+      ['最終利益率', pct(c.profitRate)],
+      ['余った杯数', c.hasStock ? num(c.leftCups) + '杯' : '—(用意した杯数が未設定)'],
+      ['余りの原価(廃棄の場合の損失額)', c.hasStock ? yen(c.leftCost) : '—']
+    ];
+  }
+
+  // ---------- 描画 ----------
+  function render() {
+    var c = calc(), s = state.settings, t = c.total;
+
+    $('sCups').textContent = num(t.cups) + '杯';
+    $('sCupsDet').textContent = '有料' + num(c.paid) + ' / 無料' + num(t.free);
+    $('sSales').textContent = yen(t.sales);
+    $('sSalesDet').textContent = '現金' + num(t.cash) + ' / Sq ' + num(t.sq);
+    if (s.stock > 0) {
+      $('sLeft').textContent = num(c.left) + '杯';
+      $('sLeft').className = 'val num' + (c.left < 0 ? ' warn' : '');
+      $('sLeftDet').textContent = '用意 ' + num(s.stock);
+    } else {
+      $('sLeft').textContent = '—';
+      $('sLeft').className = 'val num';
+      $('sLeftDet').textContent = '用意 未設定';
+    }
+
+    $('pCash').textContent = qty + '杯 ' + yen(qty * s.price);
+    $('pSq').textContent = qty + '杯 ' + yen(qty * s.price);
+    $('pFree').textContent = qty + '杯 0円';
+    $('undo').disabled = state.sales.length === 0;
+
+    renderList();
+    renderWx();
+    renderEnd();
+    renderHourly(c);
+
+    $('cFloat').textContent = yen(s.float);
+    $('cCash').textContent = yen(t.cash);
+    $('cTheory').textContent = yen(c.theory);
+    var d = $('cDiff'), dt = diffText(c);
+    d.textContent = dt ? dt.text : '—';
+    d.className = 'num big' + (dt && dt.diff !== 0 ? ' neg' : '');
+
+    renderProfit(c);
+    Array.prototype.forEach.call($('sqPreset').children, function (b) { b.classList.toggle('on', Number(b.dataset.r) === s.sqRate); });
+    $('sqActualNote').textContent = c.sqIsActual
+      ? '実額 ' + yen(c.sqFee) + ' で利益を計算しています(率での概算は ' + yen(c.sqEst) + '、差 ' + syen(c.sqFee - c.sqEst) + ')。'
+      : '未入力のため、率(' + s.sqRate + '%)での概算 ' + yen(c.sqEst) + ' で利益を計算しています。';
+    renderFinal(c);
+    $('expTotal').textContent = yen(c.expTotal);
+    Array.prototype.forEach.call($('leftover').children, function (b) {
+      b.classList.toggle('on', b.dataset.v === s.leftover);
+    });
+    $('chartNote').textContent = '金額は税込・円。数値は下の表と同じです。' + (c.other.cups > 0 ? '時間外の売上 ' + yen(c.other.sales) + ' はグラフに含みません。' : '');
+    drawChart(c);
+
+    $('report').value = report(c);
+  }
+
+  function renderProfit(c) {
+    var s = state.settings, t = c.total, dl = $('profit');
+    dl.textContent = '';
+    function line(name, sub, value, cls) {
+      var dt = el('dt', '', name);
+      if (sub) dt.appendChild(el('small', '', sub));
+      dl.appendChild(dt);
+      dl.appendChild(el('dd', 'num' + (cls ? ' ' + cls : ''), value));
+    }
+    function neg(n) { return n < 0 ? ' neg' : ''; }
+    line('売上', null, yen(t.sales));
+    line('有料分の原価', num(c.paid) + '杯×' + num(s.cost) + '円', syen(-c.paidCost));
+    line('粗利', null, syen(c.gross), 'big' + neg(c.gross));
+    line('粗利率', '粗利÷売上', pct(c.grossRate));
+    dl.appendChild(el('div', 'sep'));
+    line('原価', costBasis(c), syen(-c.costTotal));
+    line('その他経費合計', expItems().map(function (e) {
+      return (e.name || '(名称なし)') + ' ' + yen(e.amount);
+    }).join('、') || '設定で入力', syen(-c.expTotal));
+    line('Square手数料', c.sqIsActual ? '実額(締めで入力)。率での概算は ' + yen(c.sqEst)
+      : s.sqRate > 0 ? '概算:Square売上 ' + yen(t.sq) + ' × ' + s.sqRate + '%(決済ごとに切り捨て)' : '設定で手数料率を選択(未設定は0円)', syen(-c.sqFee));
+    line('最終利益', null, syen(c.profit), 'big' + neg(c.profit));
+    line('最終利益率', '最終利益÷売上', pct(c.profitRate));
+    dl.appendChild(el('div', 'sep'));
+    line('余った杯数', c.hasStock ? '用意' + num(s.stock) + ' − 有料' + num(c.paid) + ' − 無料' + num(t.free) : '用意した杯数が未設定', c.hasStock ? num(c.leftCups) + '杯' : '—');
+    line('余りの原価', '廃棄の場合の損失額' + (c.hasStock ? '(' + num(c.leftCups) + '杯×' + num(s.cost) + '円)' : ''), c.hasStock ? yen(c.leftCost) : '—');
+    var note = '最終利益 = 売上 − 原価 − その他経費 − Square手数料。余りの扱い:' + (c.discard ? '廃棄(余りの原価は上の「原価」に含まれています)' : '持ち帰り(余りの原価は上の「原価」に含めていません)') + '。';
+    if (c.stockShort) note += '用意した杯数が未設定か、出した杯数より少ないため、原価は出した杯数で計算しています。';
+    $('profitNote').textContent = note;
+  }
+
+  function renderFinal(c) {
+    var f = state.confirmed, box = $('final');
+    if (!f) { box.hidden = true; $('confirmBtn').textContent = '集計を確定'; return; }
+    box.hidden = false;
+    $('confirmBtn').textContent = '集計を確定しなおす';
+    $('finalTitle').textContent = '確定した集計(' + ymd(f.at) + ' ' + hm(f.at) + ' 確定)';
+    var tb = $('finalBody');
+    tb.textContent = '';
+    f.lines.forEach(function (l) {
+      var tr = el('tr');
+      tr.appendChild(el('td', '', l[0]));
+      tr.appendChild(el('td', 'num', l[1]));
+      tb.appendChild(tr);
+    });
+    $('finalWarn').hidden = JSON.stringify(summaryLines(c)) === JSON.stringify(f.lines);
+  }
+
+  // ---------- グラフ(canvas) ----------
+  function niceMax(v) {
+    if (v <= 0) return 1000;
+    var p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p;
+    var steps = [1, 1.2, 1.6, 2, 2.4, 3.2, 4, 5, 6, 8, 10];
+    for (var i = 0; i < steps.length; i++) if (m <= steps[i] + 1e-9) return steps[i] * p;
+    return 10 * p;
+  }
+  function axisLabel(v) {
+    if (v >= 10000) return (Math.round(v / 100) / 100) + '万';
+    return num(Math.round(v));
+  }
+  function drawChart(c) {
+    var cv = $('chart');
+    var W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return; // 非表示タブでは描かない
+    var dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    var g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    var FONT = '"Yu Gothic","游ゴシック",YuGothic,"Hiragino Sans","Noto Sans JP",sans-serif';
+    var INK = '#111111', SUB = '#444444', GRID = '#dcdcdc', NAVY = '#1F3864';
+    var mL = 46, mR = 46, mT = 30, mB = 30;
+    var pw = W - mL - mR, ph = H - mT - mB;
+
+    var bars = HOURS.map(function (h) { return c.byHour[h].sales; });
+    var cum = [], acc = 0;
+    bars.forEach(function (v) { acc += v; cum.push(acc); });
+    var maxL = niceMax(Math.max.apply(null, bars));
+    var maxR = niceMax(acc);
+    var DIV = 4;
+
+    // 目盛線と左右の軸
+    g.lineWidth = 1; g.textBaseline = 'middle';
+    for (var i = 0; i <= DIV; i++) {
+      var y = Math.round(mT + ph - ph * i / DIV) + 0.5;
+      g.strokeStyle = i === 0 ? INK : GRID;
+      g.beginPath(); g.moveTo(mL, y); g.lineTo(mL + pw, y); g.stroke();
+      g.fillStyle = SUB; g.font = '600 12px ' + FONT;
+      g.textAlign = 'right'; g.fillText(axisLabel(maxL * i / DIV), mL - 6, y);
+      g.textAlign = 'left'; g.fillText(axisLabel(maxR * i / DIV), mL + pw + 6, y);
+    }
+    g.fillStyle = INK; g.font = '700 12px ' + FONT; g.textBaseline = 'alphabetic';
+    g.textAlign = 'left'; g.fillText('時間帯別(円)', 2, 14);
+    g.textAlign = 'right'; g.fillText('累積(円)', W - 2, 14);
+
+    // 棒:時間帯別売上(左軸)
+    var slot = pw / HOURS.length, bw = Math.min(slot * 0.56, 40);
+    g.fillStyle = NAVY;
+    bars.forEach(function (v, i) {
+      var x = mL + slot * i + (slot - bw) / 2;
+      var h = ph * v / maxL;
+      if (h > 0) {
+        var r = Math.min(4, h, bw / 2), top = mT + ph - h, bot = mT + ph;
+        g.beginPath();
+        g.moveTo(x, bot); g.lineTo(x, top + r);
+        g.quadraticCurveTo(x, top, x + r, top);
+        g.lineTo(x + bw - r, top);
+        g.quadraticCurveTo(x + bw, top, x + bw, top + r);
+        g.lineTo(x + bw, bot); g.closePath(); g.fill();
+      }
+    });
+    // 時間帯ラベル
+    g.fillStyle = INK; g.font = '700 12px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'top';
+    HOURS.forEach(function (h, i) { g.fillText(h + '時', mL + slot * i + slot / 2, mT + ph + 8); });
+
+    // 折れ線:累積売上(右軸)
+    var pts = cum.map(function (v, i) { return [mL + slot * i + slot / 2, mT + ph - ph * v / maxR]; });
+    function path() { g.beginPath(); pts.forEach(function (p, i) { i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); }); g.stroke(); }
+    g.lineJoin = 'round';
+    g.strokeStyle = '#ffffff'; g.lineWidth = 5; path();
+    g.strokeStyle = INK; g.lineWidth = 2.5; path();
+    pts.forEach(function (p) {
+      g.beginPath(); g.arc(p[0], p[1], 4.5, 0, Math.PI * 2);
+      g.fillStyle = '#ffffff'; g.fill(); g.strokeStyle = INK; g.lineWidth = 2.5; g.stroke();
+    });
+    // 最終の累積値だけ直接表示
+    if (acc > 0) {
+      var last = pts[pts.length - 1], txt = num(acc);
+      g.font = '800 13px ' + FONT; g.textAlign = 'right'; g.textBaseline = 'bottom';
+      g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = '#ffffff'; g.strokeText(txt, last[0] + 8, last[1] - 8);
+      g.fillStyle = INK; g.fillText(txt, last[0] + 8, last[1] - 8);
+    }
+  }
+
+  function sortedSales() {
+    return state.sales.slice().sort(function (a, b) { return b.ts - a.ts; });
+  }
+
+  function renderList() {
+    var ul = $('list');
+    ul.textContent = '';
+    if (!state.sales.length) { ul.appendChild(el('li', 'empty', 'まだ記録がありません')); return; }
+    sortedSales().forEach(function (r) {
+      var li = el('li');
+      var l1 = el('div', 'l1');
+      l1.appendChild(el('span', 't num', hm(r.ts)));
+      var mm = el('span', 'm', label(r.method) + ' ' + r.qty + '杯');
+      if (r.wx) mm.appendChild(el('span', 'src', wxText(r.wx, r.temp)));
+      l1.appendChild(mm);
+      l1.appendChild(el('span', 'a num', yen(r.amount)));
+      var l2 = el('div', 'l2');
+      l2.appendChild(el('span', 'memo', r.memo || ''));
+      var bm = el('button', 'mini', r.memo ? 'メモ編集' : 'メモ追加');
+      bm.type = 'button';
+      bm.onclick = function () {
+        var v = prompt('メモ(' + describe({ ts: r.ts, method: r.method, qty: r.qty, amount: r.amount }) + ')', r.memo || '');
+        if (v === null) return;
+        r.memo = v.replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
+        save(); render();
+      };
+      var bd = el('button', 'mini del', '削除');
+      bd.type = 'button';
+      bd.onclick = function () {
+        if (!confirm('この1件を削除しますか?\n' + describe(r))) return;
+        state.sales = state.sales.filter(function (x) { return x.id !== r.id; });
+        save(); render();
+        say('削除しました: ' + describe(r), true);
+      };
+      l2.appendChild(bm); l2.appendChild(bd);
+      li.appendChild(l1); li.appendChild(l2);
+      ul.appendChild(li);
+    });
+  }
+
+  function srcLabel(w) { return w.src === 'auto' ? '自動取得' : w.src === 'backfill' ? 'まとめ取得' : w.src === 'edited' ? '自動取得後に修正' : '手入力'; }
+  function renderWx() {
+    var ul = $('wxList');
+    ul.textContent = '';
+    state.weather.slice().sort(function (a, b) { return b.ts - a.ts; }).forEach(function (w) {
+      var li = el('li');
+      var l1 = el('div', 'l1');
+      l1.appendChild(el('span', 't num', hm(w.ts)));
+      var m = el('span', 'm', w.weather + (w.temp === '' || w.temp == null ? '' : ' ' + w.temp + '℃'));
+      if (w.src === 'auto' || w.src === 'backfill' || w.src === 'edited') m.appendChild(el('span', 'src', w.src === 'auto' ? '自動' : w.src === 'backfill' ? 'まとめ' : '自動→修正'));
+      l1.appendChild(m);
+      var be = el('button', 'mini', wxEdit === w.id ? '修正中' : '修正');
+      be.type = 'button';
+      be.onclick = function () { startWxEdit(w); };
+      var bd = el('button', 'mini del', '削除');
+      bd.type = 'button';
+      bd.onclick = function () {
+        if (!confirm('この天気の記録を削除しますか?\n' + hm(w.ts) + ' ' + w.weather)) return;
+        state.weather = state.weather.filter(function (x) { return x.id !== w.id; });
+        if (wxEdit === w.id) endWxEdit();
+        save(); render();
+      };
+      l1.appendChild(be); l1.appendChild(bd);
+      li.appendChild(l1);
+      ul.appendChild(li);
+    });
+  }
+
+  function renderHourly(c) {
+    var tb = $('hourly');
+    tb.textContent = '';
+    var cum = 0;
+    function row(name, b, w, cls, showCum) {
+      var tr = el('tr', cls || '');
+      tr.appendChild(el('td', '', name));
+      [num(b.cups), num(b.sales), num(b.cash), num(b.sq), num(b.free)].forEach(function (v) {
+        tr.appendChild(el('td', 'num', v));
+      });
+      tr.appendChild(el('td', 'c', w ? w.weather : ''));
+      tr.appendChild(el('td', 'num', w && w.temp !== '' && w.temp != null ? w.temp + '℃' : ''));
+      tr.appendChild(el('td', 'num', showCum ? num(cum) : ''));
+      tb.appendChild(tr);
+    }
+    HOURS.forEach(function (h) {
+      cum += c.byHour[h].sales;
+      row(h + '時台', c.byHour[h], c.wxByHour[h], '', true);
+    });
+    if (c.other.cups > 0) row('時間外', c.other, null, '', false);
+    cum = c.total.sales;
+    row('合計', c.total, null, 'total', true);
+  }
+
+  // ---------- 集計文 ----------
+  function report(c) {
+    var s = state.settings, t = c.total, L = [];
+    var day = state.sales.length ? ymd(Math.min.apply(null, state.sales.map(function (r) { return r.ts; }))) : ymd(Date.now());
+    L.push('【販売集計】' + day + '(金額は税込)');
+    L.push('');
+    L.push('■時間帯別');
+    HOURS.forEach(function (h) {
+      var b = c.byHour[h], w = c.wxByHour[h];
+      var wx = w ? '(' + w.weather + (w.temp !== '' && w.temp != null ? ' ' + w.temp + '℃' : '') + ')' : '';
+      L.push(h + '時台 ' + num(b.cups) + '杯 ' + yen(b.sales) + wx);
+    });
+    if (c.other.cups > 0) L.push('時間外 ' + num(c.other.cups) + '杯 ' + yen(c.other.sales));
+    L.push('');
+    L.push('■内訳');
+    L.push('現金 ' + num(t.cashCups) + '杯 ' + yen(t.cash));
+    L.push('Square ' + num(t.sqCups) + '杯 ' + yen(t.sq));
+    L.push('無料 ' + num(t.free) + '杯 0円');
+    L.push('');
+    L.push('■合計');
+    L.push('杯数 ' + num(t.cups) + '杯(有料' + num(c.paid) + ' / 無料' + num(t.free) + ')');
+    L.push('売上 ' + yen(t.sales));
+    if (s.stock > 0) L.push('残り ' + num(c.left) + '杯(用意' + num(s.stock) + '杯)');
+    L.push('');
+    L.push('■利益');
+    L.push('粗利 ' + syen(c.gross) + '(粗利率 ' + pct(c.grossRate) + ')');
+    L.push(' 売上 ' + yen(t.sales) + ' − 有料' + num(c.paid) + '杯×原価' + num(s.cost) + '円');
+    L.push('原価 ' + syen(-c.costTotal) + '(' + costBasis(c) + ')');
+    L.push('その他経費 ' + syen(-c.expTotal));
+    expItems().forEach(function (e) { L.push(' ・' + (e.name || '(名称なし)') + ' ' + yen(e.amount)); });
+    L.push('Square手数料 ' + syen(-c.sqFee) + (c.sqIsActual ? '(実額)' : '(概算:Square売上 ' + yen(t.sq) + ' × ' + s.sqRate + '%)'));
+    L.push('最終利益 ' + syen(c.profit) + '(最終利益率 ' + pct(c.profitRate) + ')');
+    if (c.hasStock) L.push('余り ' + num(c.leftCups) + '杯(原価 ' + yen(c.leftCost) + '・' + (c.discard ? '廃棄' : '持ち帰り') + ')');
+    return L.join('\n');
+  }
+
+  // ---------- 操作 ----------
+  var msgTimer = null;
+  function say(text, isUndo) {
+    var m = $('msg');
+    m.textContent = text;
+    m.className = isUndo ? 'undo' : '';
+  }
+
+  function record(method, btn) {
+    var price = state.settings.price;
+    var memo = $('memo').value.replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
+    var r = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      ts: Date.now(),
+      method: method,
+      qty: qty,
+      amount: method === '無料' ? 0 : qty * price,
+      memo: memo,
+      wx: '', temp: ''
+    };
+    var before = state.sales.reduce(function (a, x) { return a + x.qty; }, 0);
+    state.sales.push(r);
+    if (!save()) { state.sales.pop(); return; }
+    var stock = state.settings.stock;
+    var soldOut = stock > 0 && before < stock && before + r.qty >= stock;
+    $('memo').value = '';
+    $('memo').blur();
+    setQty(1);
+    render();
+    say('記録しました: ' + describe(r), false);
+    btn.classList.add('flash');
+    setTimeout(function () { btn.classList.remove('flash'); }, 180);
+    if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) {} }
+    if (soldOut) endSales(true); // 残りが0杯になったら販売終了として気温をまとめて取得
+  }
+
+  function setQty(q) {
+    qty = q;
+    Array.prototype.forEach.call($('qty').children, function (b) {
+      b.classList.toggle('on', Number(b.dataset.q) === q);
+    });
+  }
+
+  $('qty').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    setQty(Number(b.dataset.q)); render();
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('.pay button'), function (b) {
+    b.addEventListener('click', function () { record(b.dataset.m, b); });
+  });
+
+  $('memo').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); this.blur(); } });
+
+  $('undo').addEventListener('click', function () {
+    if (!state.sales.length) return;
+    var last = state.sales.reduce(function (a, b) { return b.ts >= a.ts ? b : a; });
+    state.sales = state.sales.filter(function (x) { return x.id !== last.id; });
+    save(); render();
+    say('取り消しました: ' + describe(last), true);
+  });
+
+  var wxEdit = null; // 修正中の天気記録のid
+  function selectWx(v) {
+    wxSel = v;
+    Array.prototype.forEach.call($('wx').children, function (x) { x.classList.toggle('on', x.dataset.w === v); });
+  }
+  function wxSay(text, isErr) {
+    $('wxMsg').textContent = text;
+    $('wxMsg').className = isErr ? 'err' : '';
+  }
+  function startWxEdit(w) {
+    wxEdit = w.id;
+    selectWx(w.weather);
+    $('temp').value = (w.temp === '' || w.temp == null) ? '' : w.temp;
+    $('wxAdd').textContent = '修正を保存';
+    $('wxCancel').hidden = false;
+    wxSay(hm(w.ts) + ' の記録を修正中です。天気・気温を直して「修正を保存」を押してください。', false);
+    render();
+    $('wxAdd').scrollIntoView({ block: 'center' });
+  }
+  function endWxEdit() {
+    wxEdit = null;
+    selectWx('');
+    $('temp').value = '';
+    $('wxAdd').textContent = '天気を記録';
+    $('wxCancel').hidden = true;
+  }
+  $('wxCancel').addEventListener('click', function () { endWxEdit(); wxSay('', false); render(); });
+
+  $('wx').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    selectWx(b.dataset.w);
+  });
+
+  $('wxAdd').addEventListener('click', function () {
+    if (!wxSel) { alert('天気(晴/曇/雨)を選んでください'); return; }
+    var raw = $('temp').value.trim();
+    var temp = '';
+    if (raw !== '') {
+      var n = Number(raw);
+      if (!isFinite(n) || n < -50 || n > 60) { alert('気温を正しく入力してください'); return; }
+      temp = Math.round(n * 10) / 10;
+    }
+    if (wxEdit) {
+      var w = state.weather.filter(function (x) { return x.id === wxEdit; })[0];
+      if (w) {
+        if (w.weather !== wxSel || String(w.temp) !== String(temp)) {
+          w.weather = wxSel; w.temp = temp;
+          if (w.src === 'auto' || w.src === 'backfill') w.src = 'edited'; // 時刻は元のまま
+        }
+        wxSay(hm(w.ts) + ' の記録を修正しました: ' + w.weather + (temp === '' ? '' : ' ' + temp + '℃'), false);
+      }
+    } else {
+      state.weather.push({ id: newId(), ts: Date.now(), weather: wxSel, temp: temp, src: 'manual' });
+      wxSay('記録しました: ' + wxSel + (temp === '' ? '' : ' ' + temp + '℃'), false);
+    }
+    save();
+    $('temp').blur();
+    endWxEdit();
+    render();
+  });
+
+  // 気温の自動取得(Open-Meteo)
+  var WX_URL = 'https://api.open-meteo.com/v1/forecast?latitude=35.62&longitude=139.78&current=temperature_2m,weather_code&timezone=Asia/Tokyo';
+  function codeToWeather(code) {
+    if (code === 0 || code === 1) return '晴';
+    if (code === 2 || code === 3 || code === 45 || code === 48) return '曇';
+    return '雨';
+  }
+  function wxText(wx, temp) { return wx + (temp === '' || temp == null ? '' : ' ' + temp + '℃'); }
+  // 現在の天気・気温を取得する(8秒で打ち切り)
+  // JSONを取得する(8秒で打ち切り)
+  function getJson(url) {
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 8000);
+    function clear() { clearTimeout(timer); }
+    return Promise.resolve().then(function () {
+      return fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function (j) { clear(); return j; }, function (e) { clear(); throw e; });
+  }
+  // 現在の天気・気温
+  function fetchWeather() {
+    return getJson(WX_URL).then(function (j) {
+      var cur = j && j.current;
+      if (!cur || typeof cur.temperature_2m !== 'number' || typeof cur.weather_code !== 'number' || !isFinite(cur.temperature_2m)) throw new Error('bad data');
+      return { weather: codeToWeather(cur.weather_code), temp: Math.round(cur.temperature_2m * 10) / 10 };
+    });
+  }
+  function addAutoWeather(v) {
+    if (wxEdit) endWxEdit();
+    state.weather.push({ id: newId(), ts: Date.now(), weather: v.weather, temp: v.temp, src: 'auto' });
+  }
+
+  // ---------- 販売終了:1杯目〜終了までの気温をまとめて取得し、販売ごとに記録 ----------
+  var HIST_URL = 'https://api.open-meteo.com/v1/forecast?latitude=35.62&longitude=139.78&hourly=temperature_2m,weather_code&timezone=Asia/Tokyo';
+  var HOUR = 3600000;
+  function tokyoDate(ts) { // 日本時間の日付 YYYY-MM-DD
+    var d = new Date(ts + 9 * HOUR);
+    return d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate());
+  }
+  // 1時間ごとの天気・気温 [{ts, weather, temp}] を返す
+  function fetchHistory(from, to) {
+    var url = HIST_URL + '&start_date=' + tokyoDate(from) + '&end_date=' + tokyoDate(to);
+    return getJson(url).then(function (j) {
+      var h = j && j.hourly, pts = [];
+      if (!h || !Array.isArray(h.time) || !Array.isArray(h.temperature_2m) || !Array.isArray(h.weather_code)) throw new Error('bad data');
+      h.time.forEach(function (t, i) {
+        var ts = Date.parse(String(t).slice(0, 16) + ':00+09:00'); // 日本時間として読む
+        var temp = h.temperature_2m[i], code = h.weather_code[i];
+        if (!isFinite(ts) || typeof temp !== 'number' || typeof code !== 'number' || !isFinite(temp)) return;
+        pts.push({ ts: ts, weather: codeToWeather(code), temp: Math.round(temp * 10) / 10 });
+      });
+      if (!pts.length) throw new Error('no data');
+      return pts;
+    });
+  }
+  function nearest(pts, ts) {
+    var best = null;
+    pts.forEach(function (p) { if (!best || Math.abs(p.ts - ts) < Math.abs(best.ts - ts)) best = p; });
+    return best && Math.abs(best.ts - ts) <= 1.5 * HOUR ? best : null;
+  }
+  function endSay(text, isErr) {
+    $('endMsg').textContent = text;
+    $('endMsg').style.color = isErr ? 'var(--danger)' : '';
+  }
+  // イベント開始時刻(販売のある日、なければ今日)。販売開始はここから数える
+  function eventStart() {
+    var m = /^(\d\d):(\d\d)$/.exec(state.settings.start) || [0, 10, 0];
+    var base = state.sales.length ? Math.min.apply(null, state.sales.map(function (r) { return r.ts; })) : Date.now();
+    var d = new Date(base);
+    d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+    // 開始時刻より前に記録した販売があれば、その時刻から
+    return Math.min(d.getTime(), base);
+  }
+  function renderEnd() {
+    var n = state.sales.length, btn = $('endBtn');
+    if (!endBusy) btn.textContent = state.endedAt ? '気温をまとめて取得しなおす' : '販売終了(気温をまとめて取得)';
+    var start = eventStart();
+    if (!n) { $('endInfo').textContent = '販売開始 ' + hm(start) + (Date.now() < start ? '(予定)' : '') + ' / まだ販売の記録がありません'; return; }
+    var filled = state.sales.filter(function (r) { return r.wx; }).length;
+    $('endInfo').textContent = '販売開始 ' + hm(start) + (state.endedAt ? ' / 販売終了 ' + hm(state.endedAt) : ' / 販売中') + ' / 気温の記録 ' + filled + '件(全' + n + '件)';
+  }
+  var endBusy = false;
+  function endSales(auto) {
+    if (endBusy) return;
+    if (!state.sales.length) { endSay('まだ販売の記録がありません。', true); return; }
+    var now = Date.now();
+    var tss = state.sales.map(function (r) { return r.ts; });
+    var from = eventStart(), last = Math.max.apply(null, tss);
+    if (!state.endedAt || last > state.endedAt) state.endedAt = now;
+    save();
+    var head = auto ? '残りが0杯になったため販売終了としました。' : '販売終了としました。';
+    endBusy = true;
+    $('endBtn').disabled = true; $('endBtn').textContent = '取得中…';
+    endSay(head + '気温を取得しています…', false);
+    render();
+    fetchHistory(from, Math.max(now, last)).then(function (pts) {
+      var n = 0;
+      state.sales.forEach(function (r) {
+        var p = nearest(pts, r.ts);
+        if (p) { r.wx = p.weather; r.temp = p.temp; n++; }
+      });
+      // 時間帯別の表用:天気記録のない時間帯だけ、まとめ取得の値を入れる(手入力・修正済みは残す)
+      state.weather = state.weather.filter(function (w) { return w.src !== 'backfill'; });
+      var have = {};
+      state.weather.forEach(function (w) { have[Math.floor(w.ts / HOUR)] = true; });
+      var end = Math.max(now, last);
+      pts.forEach(function (p) {
+        if (p.ts < Math.floor(from / HOUR) * HOUR || p.ts > end || have[Math.floor(p.ts / HOUR)]) return;
+        state.weather.push({ id: newId(), ts: p.ts, weather: p.weather, temp: p.temp, src: 'backfill' });
+      });
+      if (wxEdit) endWxEdit();
+      endBusy = false; $('endBtn').disabled = false;
+      save(); render();
+      endSay(head + '販売' + n + '件にその時刻の天気・気温を記録しました' + (n < state.sales.length ? '(' + (state.sales.length - n) + '件は該当する時刻のデータがなく空欄)' : '') + '。', false);
+    }).catch(function () {
+      endBusy = false; $('endBtn').disabled = false;
+      render();
+      endSay(head + '通信できず、気温は取得できませんでした。販売の記録はそのまま残っています。電波の良い場所で「気温をまとめて取得しなおす」を押してください。', true);
+    });
+  }
+  $('endBtn').addEventListener('click', function () {
+    if (endBusy) return;
+    if (!state.sales.length) { endSay('まだ販売の記録がありません。', true); return; }
+    // 販売終了にするときだけ確認する(終了後の「取得しなおす」は確認なし)
+    if (!state.endedAt && !confirm('販売終了にしますか?\n\n' + hm(eventStart()) + ' から今までの天気・気温をまとめて取得し、販売' + state.sales.length + '件に記録します。\n(終了後も販売の記録は続けられます)')) return;
+    endSales(false);
+  });
+
+  $('wxFetch').addEventListener('click', function () {
+    var btn = this;
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = '取得中…';
+    wxSay('', false);
+    function done() { btn.disabled = false; btn.textContent = '気温を取得(自動)'; }
+    fetchWeather().then(function (v) {
+      addAutoWeather(v);
+      save(); done(); render();
+      wxSay('取得して記録しました: ' + wxText(v.weather, v.temp) + '(違うときは下の一覧の「修正」で直せます)', false);
+    }).catch(function () {
+      done();
+      wxSay('通信できず、気温を取得できませんでした。下で天気を選び、気温を手入力して「天気を記録」を押してください。', true);
+      $('wx').scrollIntoView({ block: 'center' });
+    });
+  });
+
+  // タブ
+  document.querySelector('nav').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
+    Array.prototype.forEach.call(document.querySelectorAll('section.tab'), function (s) {
+      s.classList.toggle('on', s.id === 'tab-' + b.dataset.tab);
+    });
+    window.scrollTo(0, 0);
+    drawChart(calc());
+  });
+  window.addEventListener('resize', function () { drawChart(calc()); });
+
+  // 設定
+  var FIELDS = { setPrice: 'price', setStock: 'stock', setFloat: 'float', setCost: 'cost' };
+  Object.keys(FIELDS).forEach(function (id) {
+    var k = FIELDS[id], inp = $(id);
+    inp.value = (k === 'stock' && !state.settings[k]) ? '' : state.settings[k];
+    inp.addEventListener('input', function () {
+      var n = Number(inp.value);
+      if (inp.value.trim() === '') n = (k === 'price' || k === 'float') ? state.settings[k] : 0;
+      if (!isFinite(n) || n < 0) return;
+      state.settings[k] = Math.floor(n);
+      save(); render();
+    });
+    inp.addEventListener('blur', function () {
+      inp.value = (k === 'stock' && !state.settings[k]) ? '' : state.settings[k];
+    });
+  });
+
+  // Square手数料率
+  $('setSqRate').value = state.settings.sqRate || '';
+  $('setSqRate').addEventListener('input', function () {
+    var n = this.value.trim() === '' ? 0 : Number(this.value);
+    if (!isFinite(n) || n < 0 || n > 100) return;
+    state.settings.sqRate = Math.round(n * 100) / 100;
+    save(); render();
+  });
+  $('setSqRate').addEventListener('blur', function () { this.value = state.settings.sqRate || ''; });
+  $('sqPreset').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    state.settings.sqRate = Number(b.dataset.r);
+    $('setSqRate').value = state.settings.sqRate || '';
+    save(); render();
+  });
+  $('sqActual').value = state.sqActual;
+  $('sqActual').addEventListener('input', function () { state.sqActual = this.value.trim(); save(); render(); });
+
+  // イベント開始時刻
+  $('setStart').value = state.settings.start;
+  $('setStart').addEventListener('change', function () {
+    if (/^([01]\d|2[0-3]):[0-5]\d/.test(this.value)) { state.settings.start = this.value.slice(0, 5); save(); render(); }
+    else this.value = state.settings.start;
+  });
+
+  // 余りの扱い
+  $('leftover').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    state.settings.leftover = b.dataset.v;
+    save(); render();
+  });
+
+  // その他経費(項目名と金額を複数行)
+  function renderExpRows() {
+    var box = $('expRows');
+    box.textContent = '';
+    state.expenses.forEach(function (e) {
+      var row = el('div', 'exp');
+      var n = el('input'); n.type = 'text'; n.placeholder = '項目名(例: 出店料)'; n.maxLength = 30; n.value = e.name;
+      n.setAttribute('aria-label', '経費の項目名');
+      var a = el('input'); a.type = 'number'; a.inputMode = 'numeric'; a.min = '0'; a.step = '1'; a.placeholder = '金額'; a.value = e.amount ? e.amount : '';
+      a.setAttribute('aria-label', '経費の金額(円)');
+      var d = el('button', 'mini del', '削除'); d.type = 'button';
+      n.addEventListener('input', function () { e.name = n.value.trim(); save(); render(); });
+      a.addEventListener('input', function () {
+        var v = Math.floor(Number(a.value));
+        e.amount = isFinite(v) && v > 0 ? v : 0;
+        save(); render();
+      });
+      d.addEventListener('click', function () {
+        if ((e.name || e.amount) && !confirm('この経費を削除しますか?\n' + (e.name || '(名称なし)') + ' ' + yen(e.amount))) return;
+        state.expenses = state.expenses.filter(function (x) { return x.id !== e.id; });
+        save(); renderExpRows(); render();
+      });
+      row.appendChild(n); row.appendChild(a); row.appendChild(d);
+      box.appendChild(row);
+    });
+  }
+  $('expAdd').addEventListener('click', function () {
+    state.expenses.push({ id: newId(), name: '', amount: 0 });
+    save(); renderExpRows(); render();
+    var ins = $('expRows').querySelectorAll('input[type=text]');
+    if (ins.length) ins[ins.length - 1].focus();
+  });
+  renderExpRows();
+
+  // 集計を確定
+  $('confirmBtn').addEventListener('click', function () {
+    var c = calc();
+    if (!diffText(c) && !confirm('「実際に数えた額」が未入力です。このまま確定しますか?')) return;
+    state.confirmed = { at: Date.now(), lines: summaryLines(c) };
+    save(); render();
+    $('final').scrollIntoView({ block: 'nearest' });
+  });
+
+  // 締め
+  $('counted').value = state.counted;
+  $('counted').addEventListener('input', function () {
+    state.counted = this.value.trim();
+    save(); render();
+  });
+
+  // CSV
+  function csvCell(v) {
+    var s = String(v == null ? '' : v);
+    if (/^[=+\-@\t]/.test(s) && isNaN(Number(s))) s = "'" + s; // Excelで数式として実行されるのを防ぐ
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function download(name, rows) {
+    var text = '﻿' + rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n';
+    var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function stamp() { var d = new Date(); return d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()); }
+
+  $('csvAll').addEventListener('click', function () {
+    var items = [];
+    state.sales.forEach(function (r) {
+      items.push({ ts: r.ts, k: 1, row: [ymd(r.ts), hms(r.ts), '販売', r.method === '無料' ? '無料(試食・関係者)' : r.method, r.qty, r.amount, r.memo || '', r.wx || '', r.temp == null ? '' : r.temp, r.wx ? 'まとめ取得' : ''] });
+    });
+    state.weather.forEach(function (w) {
+      items.push({ ts: w.ts, k: 0, row: [ymd(w.ts), hms(w.ts), '天気', '', '', '', '', w.weather, w.temp == null ? '' : w.temp, srcLabel(w)] });
+    });
+    items.sort(function (a, b) { return a.ts - b.ts || a.k - b.k; });
+    var rows = [['日付', '時刻', '種別', '支払方法', '数量', '金額(税込・円)', 'メモ', '天気', '気温(℃)', '天気の入力方法']];
+    items.forEach(function (it) { rows.push(it.row); });
+    download('販売記録_' + stamp() + '.csv', rows);
+    $('msg2').textContent = 'CSVを書き出しました(販売' + state.sales.length + '件・天気' + state.weather.length + '件)';
+  });
+
+  // コピー
+  $('copy').addEventListener('click', function () {
+    var text = $('report').value;
+    function ok() { $('msg2').textContent = '集計文をコピーしました。LINEに貼り付けてください。'; }
+    function fallback() {
+      var ta = $('report');
+      ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
+      var done = false;
+      try { done = document.execCommand('copy'); } catch (e) {}
+      $('msg2').textContent = done ? '集計文をコピーしました。LINEに貼り付けてください。' : 'コピーできませんでした。下の文章を長押しして選択・コピーしてください。';
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(ok, fallback);
+    } else { fallback(); }
+  });
+
+  // 全削除
+  $('wipe').addEventListener('click', function () {
+    if (!confirm('販売明細 ' + state.sales.length + '件・天気 ' + state.weather.length + '件を含む全データを削除します。よろしいですか?')) return;
+    if (!confirm('本当に削除しますか?元に戻せません。(設定・経費・確定した集計も消えます)')) return;
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    location.reload();
+  });
+
+  // 別タブで更新された場合に追従
+  window.addEventListener('storage', function (e) { if (e.key === KEY) { state = load(); renderExpRows(); render(); } });
+
+  render();
+})();
+</script>
+</body>
+</html>
