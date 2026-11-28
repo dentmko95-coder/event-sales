@@ -305,6 +305,8 @@
 
   <!-- 設定 -->
   <section class="tab" id="tab-set">
+    <p class="note" id="permNote" hidden style="font-weight:700;color:var(--ink);font-size:15px">設定の表示には、発行元の許可が必要です。発行元の画面で許可されると、ここに設定が表示されます。</p>
+    <div id="setMain">
     <h2>設定</h2>
     <label class="f" for="setPrice">単価(税込・円)</label>
     <input type="number" id="setPrice" inputmode="numeric" min="0" step="1">
@@ -339,36 +341,44 @@
     <button type="button" class="btn wide" id="expAdd">経費の行を追加</button>
     <dl class="kv" style="margin-top:10px"><dt>その他経費 合計</dt><dd class="num" id="expTotal"></dd></dl>
 
+    </div>
+
     <h2>データ共有(複数のスマホで同じデータ)</h2>
     <p class="note" id="syncInfo"></p>
-    <label class="f" for="devName">この端末の名前 <span>任意・明細に表示(例: A、田中)</span></label>
+    <label class="f" for="devName">このスマホの名前 <span>明細と、発行元の参加者一覧に表示(例: A、田中)</span></label>
     <input type="text" id="devName" maxlength="10" autocomplete="off">
     <div id="syncForm">
       <label class="f" for="syncUrl">参加用リンク、またはデータベースのURL</label>
-      <input type="text" id="syncUrl" inputmode="url" placeholder="受け取ったリンクを貼り付け" autocapitalize="off" autocomplete="off" spellcheck="false">
-      <p class="note">参加する側:受け取った参加用リンクをここに貼り付けて下のボタンを押すだけで参加できます(合言葉の入力は不要)。</p>
-      <label class="f" for="syncPass">合言葉 <span>共有を始める側のみ・8文字以上</span></label>
-      <input type="text" id="syncPass" maxlength="60" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <input type="text" id="syncUrl" inputmode="url" placeholder="リンクまたはURLを貼り付け" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <p class="note">共有を始める側(発行元):FirebaseのデータベースのURLを貼り付けて押すと、参加用リンクを発行できます。<br>参加する側:受け取った参加用リンクを貼り付けて押します。</p>
       <button type="button" class="btn fill wide" id="syncStart">共有を始める/参加する</button>
     </div>
     <div id="syncOn" hidden>
       <button type="button" class="btn fill wide" id="syncLink">参加用リンクをコピー</button>
       <textarea id="syncLinkText" readonly hidden style="height:96px" aria-label="参加用リンク"></textarea>
+      <div id="ownerBox" hidden>
+        <label class="f">参加者 <span>このスマホ(発行元)にだけ表示</span></label>
+        <ul class="list" id="members" style="margin-top:6px"></ul>
+        <p class="note">「設定を許可」した参加者だけに、設定タブの内容(単価・原価・経費など)と全データ削除が表示されます。</p>
+      </div>
       <button type="button" class="btn wide" id="syncNow">今すぐ同期</button>
       <button type="button" class="btn danger wide" id="syncStop">共有をやめる(この端末のデータは残す)</button>
     </div>
     <p id="syncMsg" class="note" role="status" aria-live="polite" style="font-weight:700"></p>
 
+    <div id="setData">
     <h2>データ</h2>
     <p class="note" id="dataNote">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
-    <p class="note" id="appVersion">バージョン: 2026-11-28 第13版</p>
+    </div>
+    <p class="note" id="appVersion">バージョン: 2026-11-28 第14版</p>
   </section>
 </main>
 
 <div id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalText">
   <div class="box">
     <p id="modalText"></p>
+    <input type="text" id="modalInput" maxlength="10" autocomplete="off" hidden style="margin-bottom:14px">
     <div class="row" id="modalBtns">
       <button type="button" class="btn" id="modalCancel">やめる</button>
       <button type="button" class="btn fill" id="modalOk">OK</button>
@@ -439,7 +449,7 @@
         if (raw.sqActual != null) s.sqActual = String(raw.sqActual);
         if (Array.isArray(raw.expenses)) s.expenses = raw.expenses;
         s.confirmed = normConfirmed(raw.confirmed);
-        if (raw.sync && typeof raw.sync.url === 'string' && typeof raw.sync.room === 'string') s.sync = { url: raw.sync.url, room: raw.sync.room, pass: String(raw.sync.pass || '') };
+        if (raw.sync && typeof raw.sync.url === 'string' && typeof raw.sync.room === 'string') s.sync = { url: raw.sync.url, room: raw.sync.room, owner: String(raw.sync.owner || ''), isOwner: !!raw.sync.isOwner, allowed: raw.sync.allowed !== false, joinedAt: Number(raw.sync.joinedAt) || Date.now() };
         if (raw.dev && typeof raw.dev.id === 'string') s.dev = { id: raw.dev.id, name: String(raw.dev.name || '') };
         if (typeof raw.metaU === 'number') s.metaU = raw.metaU;
         ['sales', 'weather'].forEach(function (k) {
@@ -1574,17 +1584,78 @@
       state.dirty.meta = true;
     }
     if (remoteFull) joining = false;
+    applyAccess();
     takeSnap();
     persist();
     if (changed) { refreshInputs(); render(); } else renderSync();
     if (pendingCount()) schedulePush();
   }
 
+  // ---- 発行元・参加者・設定の許可 ----
+  //  部屋を作ったスマホが「発行元」。参加者は名前を登録し、発行元の画面にだけ一覧が出る。
+  //  発行元が許可した参加者だけに設定タブの内容を表示する(画面上の制限)。
+  function isOwner() { return !!(state.sync && state.sync.isOwner); }
+  function canSeeSettings() { return !state.sync || state.sync.allowed !== false; }
+  function applyAccess() {
+    if (!state.sync || !remoteFull) return;
+    var owner = typeof remote.owner === 'string' ? remote.owner : '';
+    var mine = owner === state.dev.id;
+    var allowed = !owner || mine || !!(remote.perms && remote.perms[state.dev.id] === true);
+    state.sync.owner = owner; state.sync.isOwner = mine; state.sync.allowed = allowed;
+  }
+  // 部屋の直下に小さな変更を送る(参加者の登録・許可の切り替え)
+  function roomPatch(obj) {
+    if (!state.sync) return Promise.reject(new Error('off'));
+    Object.keys(obj).forEach(function (k) { setPath('/' + k, obj[k]); });
+    applyAccess();
+    return fetch(roomUrl(), { method: 'PATCH', body: JSON.stringify(obj) }).then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); });
+  }
+  function registerMember() {
+    if (!state.sync) return;
+    var o = {};
+    o['members/' + state.dev.id] = { name: state.dev.name || '', at: state.sync.joinedAt || Date.now(), seen: Date.now() };
+    roomPatch(o).catch(function () {});
+  }
+  function renderMembers() {
+    var ul = $('members');
+    ul.textContent = '';
+    if (!isOwner()) return;
+    var mem = remote.members && typeof remote.members === 'object' ? remote.members : {};
+    var perms = remote.perms && typeof remote.perms === 'object' ? remote.perms : {};
+    var ids = Object.keys(mem).filter(function (id) { return mem[id] && typeof mem[id] === 'object' && id !== state.dev.id; })
+      .sort(function (a, b) { return (Number(mem[a].at) || 0) - (Number(mem[b].at) || 0); });
+    if (!ids.length) { ul.appendChild(el('li', 'empty', 'まだ参加者はいません。参加用リンクを送ってください。')); return; }
+    ids.forEach(function (id) {
+      var m = mem[id], on = perms[id] === true;
+      var li = el('li'), l1 = el('div', 'l1');
+      var name = el('span', 'm', String(m.name || '(名前なし)').slice(0, 10));
+      if (on) name.appendChild(el('span', 'src', '設定を許可中'));
+      l1.appendChild(name);
+      var b = el('button', 'mini' + (on ? ' del' : ''), on ? '許可を取り消す' : '設定を許可');
+      b.type = 'button';
+      b.onclick = function () {
+        var o = {}; o['perms/' + id] = on ? null : true;
+        roomPatch(o).then(function () { syncSay((m.name || '(名前なし)') + ' さんの設定の表示を' + (on ? '取り消しました。' : '許可しました。'), false); },
+          function () { syncSay('通信できず、許可を変更できませんでした。電波を確認してもう一度押してください。', true); pull(); });
+        renderSync();
+      };
+      l1.appendChild(b);
+      li.appendChild(l1);
+      var at = Number(m.at) || 0, seen = Number(m.seen) || 0;
+      li.appendChild(el('div', 'note', '参加 ' + (at ? hm(at) : '—') + ' / 最終通信 ' + (seen ? hm(seen) : '—')));
+      ul.appendChild(li);
+    });
+  }
+
   // ---- 状態表示 ----
   function renderSync() {
-    var on = !!state.sync, bar = $('syncBar');
+    var on = !!state.sync, bar = $('syncBar'), allowed = canSeeSettings();
     bar.hidden = !on;
     $('syncForm').hidden = on; $('syncOn').hidden = !on;
+    $('setMain').hidden = !allowed; $('setData').hidden = !allowed; $('permNote').hidden = allowed;
+    $('ownerBox').hidden = !isOwner();
+    $('syncLink').hidden = !(on && (isOwner() || !state.sync.owner));
+    if ($('syncLink').hidden) $('syncLinkText').hidden = true;
     $('dataNote').textContent = on
       ? '共有中です。データはこの端末に保存したうえで、参加している全員と同期されます。全データ削除は全員の販売明細・天気を消します。'
       : 'データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。';
@@ -1595,7 +1666,8 @@
     else text = '共有中・同期済み' + (lastSyncAt ? ' ' + hm(lastSyncAt) : '');
     bar.textContent = text;
     bar.className = n || syncErr ? 'warn' : '';
-    $('syncInfo').textContent = text + '。合言葉を知っている端末だけが参加できます。';
+    $('syncInfo').textContent = text + '。' + (isOwner() ? 'このスマホが発行元です。' : state.sync.owner ? '参加者として接続しています。' : '');
+    renderMembers();
   }
 
   // ---- 開始・参加・終了 ----
@@ -1603,25 +1675,42 @@
     return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)$/i.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(u);
   }
   function syncSay(text, isErr) { $('syncMsg').textContent = text; $('syncMsg').style.color = isErr ? 'var(--danger)' : ''; }
+
   // 画面内の確認・お知らせ(confirm が出ないアプリ内ブラウザでも動く)
+  //  input を指定すると入力欄つき。OKで入力値(入力欄なしは true)、やめるで false を返す
   var modalDone = null;
-  function modal(text, okLabel, cancelLabel) {
+  function modal(text, okLabel, cancelLabel, input) {
     return new Promise(function (resolve) {
       if (modalDone) modalDone(false);
+      var inp = $('modalInput');
       $('modalText').textContent = text;
       $('modalOk').textContent = okLabel || 'OK';
       $('modalCancel').textContent = cancelLabel || 'やめる';
       $('modalCancel').hidden = cancelLabel === null;
       $('modalBtns').className = 'row' + (cancelLabel === null ? ' one' : '');
+      inp.hidden = !input;
+      if (input) { inp.value = input.value || ''; inp.placeholder = input.placeholder || ''; inp.style.borderColor = ''; }
       $('modal').hidden = false;
-      modalDone = function (v) { modalDone = null; $('modal').hidden = true; resolve(v); };
+      modalDone = function (v) {
+        if (v && input) {
+          var val = inp.value.trim();
+          if (!val) { inp.style.borderColor = 'var(--danger)'; inp.focus(); return; } // 入力必須
+          v = val;
+        }
+        modalDone = null; $('modal').hidden = true; resolve(v);
+      };
     });
   }
   function tell(text) { return modal(text, '閉じる', null); }
   $('modalOk').addEventListener('click', function () { if (modalDone) modalDone(true); });
   $('modalCancel').addEventListener('click', function () { if (modalDone) modalDone(false); });
 
-  // 参加用リンク(…#join=xxxx)から接続先と合言葉を取り出す
+  function randomRoom() { // 推測できない部屋名(これが合言葉の代わり)
+    var a = new Uint8Array(20);
+    (window.crypto || window.msCrypto).getRandomValues(a);
+    return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  // 参加用リンク(…#join=xxxx)から接続先と部屋名を取り出す
   function parseJoin(text) {
     var m = /#join=([A-Za-z0-9_-]+)/.exec(String(text || ''));
     if (!m) return null;
@@ -1629,42 +1718,49 @@
       var b = m[1].replace(/-/g, '+').replace(/_/g, '/');
       while (b.length % 4) b += '=';
       var cfg = JSON.parse(decodeURIComponent(escape(atob(b))));
-      if (cfg && typeof cfg.u === 'string' && typeof cfg.p === 'string') return { u: cfg.u.trim().replace(/\/+$/, ''), p: cfg.p.trim() };
+      if (!cfg || typeof cfg.u !== 'string') return null;
+      var u = cfg.u.trim().replace(/\/+$/, '');
+      if (typeof cfg.r === 'string' && /^[a-f0-9]{32,64}$/.test(cfg.r)) return { u: u, r: cfg.r };
+      if (typeof cfg.p === 'string' && cfg.p.trim().length >= 8) return { u: u, r: sha256('event-sales|' + cfg.p.trim()) }; // 旧形式(合言葉つき)のリンク
     } catch (e) {}
     return null;
   }
 
   var starting = false;
-  // 共有を始める/参加する。結果を {ok, msg} で返す
-  function startSync(url, pass) {
+  // 部屋につなぐ。create=true は発行元として新しく始める。結果を {ok, msg} で返す
+  function connect(url, room, create) {
     function fail(msg) { syncSay(msg, true); return Promise.resolve({ ok: false, msg: msg }); }
     if (starting) return Promise.resolve({ ok: false, msg: '接続を確認しています…' });
     url = String(url || '').trim().replace(/\/+$/, '');
-    pass = String(pass || '').trim();
-    if (!validDbUrl(url)) return fail('データベースのURLを確認してください(https://～.firebasedatabase.app または https://～.firebaseio.com)。参加する場合は、受け取った参加用リンクをそのまま貼り付けてください。');
-    if (pass.length < 8) return fail('合言葉は8文字以上にしてください。');
-    var room = sha256('event-sales|' + pass);
+    if (!validDbUrl(url)) return fail('データベースのURLを確認してください(https://～.firebaseio.com または https://～.firebasedatabase.app)。参加する場合は、受け取った参加用リンクをそのまま貼り付けてください。');
     starting = true;
     syncSay('接続を確認しています…', false);
     return getJson(url + '/rooms/' + room + '.json').then(function (data) {
       data = data && typeof data === 'object' ? data : {};
       var there = Object.keys(data.sales || {}).filter(function (id) { return data.sales[id] && !data.sales[id].del; }).length;
-      var isNew = !data.meta;
-      var ask = !isNew && state.sales.length
+      var empty = !data.owner && !data.meta && !data.sales;
+      if (!create && empty) { starting = false; return fail('この参加用リンクの共有データが見つかりません。発行元に新しいリンクを送ってもらってください。'); }
+      var ask = !create && state.sales.length
         ? modal('このスマホにある販売' + state.sales.length + '件を、共有データ(販売' + there + '件)に合流させます。よろしいですか?\n\n合流させたくない場合は「やめる」を押し、先に「全データ削除」をしてください。', '合流して参加', 'やめる')
         : Promise.resolve(true);
       return ask.then(function (yes) {
         starting = false;
         if (!yes) { syncSay('参加をやめました。', false); return { ok: false, msg: '参加をやめました。' }; }
-        state.sync = { url: url, room: room, pass: pass };
+        state.sync = { url: url, room: room, owner: '', isOwner: false, allowed: true, joinedAt: Date.now() };
         state.dirty = { sales: {}, weather: {}, meta: false }; state.tomb = { sales: {}, weather: {} };
         takeSnap();
-        remote = data; remoteFull = true; joining = !isNew; lastSyncAt = Date.now(); syncErr = false;
+        remote = data; remoteFull = true; joining = !!data.meta; lastSyncAt = Date.now(); syncErr = false;
+        var first = {};
+        if (create) { remote.owner = state.dev.id; first.owner = state.dev.id; }
         mergeRemote();
         openStream();
-        $('syncPass').value = ''; $('syncUrl').value = '';
+        first['members/' + state.dev.id] = { name: state.dev.name || '', at: state.sync.joinedAt, seen: Date.now() };
+        roomPatch(first).catch(function () {});
+        persist();
+        $('syncUrl').value = '';
         refreshInputs(); render();
-        var msg = isNew ? '共有を始めました。「参加用リンクをコピー」で他のスマホに送ってください。' : '共有データに参加しました(販売' + state.sales.length + '件)。単価などの設定は共有データのものに合わせました。';
+        var msg = create ? '共有を始めました。このスマホが発行元です。「参加用リンクをコピー」で他のスマホに送ってください。'
+          : '共有データに参加しました(販売' + state.sales.length + '件)。' + (canSeeSettings() ? '' : '設定は、発行元が許可すると表示されます。');
         syncSay(msg, false);
         return { ok: true, msg: msg };
       });
@@ -1673,35 +1769,50 @@
       return fail('データベースに接続できませんでした。電波を確認して、もう一度お試しください。(共有を始める側は、URLとFirebaseのルール設定も確認してください)');
     });
   }
-  // リンクで参加(確認 → 参加 → 結果を画面中央に表示)
+  // リンクで参加(確認と名前の入力 → 参加 → 結果を画面中央に表示)
   function joinWith(cfg) {
-    if (state.sync && state.sync.url === cfg.u && state.sync.pass === cfg.p) return tell('このスマホは、すでにこの共有データに参加しています。');
-    var q = state.sync ? 'このスマホはすでに別の共有データに参加しています。リンクの共有データに切り替えますか?'
-      : '共有データに参加しますか?\n\n参加すると、このスマホの記録が他の参加者と共有されます。';
-    return modal(q, '参加する', 'やめる').then(function (yes) {
-      if (!yes) return;
-      if (state.sync) { closeStream(); state.sync = null; remote = {}; remoteFull = false; save(); }
-      return startSync(cfg.u, cfg.p).then(function (r) { render(); return tell(r.msg); });
+    if (state.sync && state.sync.url === cfg.u && state.sync.room === cfg.r) return tell('このスマホは、すでにこの共有データに参加しています。');
+    var q = (state.sync ? 'このスマホはすでに別の共有データに参加しています。リンクの共有データに切り替えますか?' : '共有データに参加しますか?')
+      + '\n\nあなたの名前を入れてください(発行元の参加者一覧と、明細に表示されます)。';
+    return modal(q, '参加する', 'やめる', { value: state.dev.name, placeholder: '名前(10文字まで)' }).then(function (name) {
+      if (!name) return;
+      state.dev.name = String(name).slice(0, 10);
+      $('devName').value = state.dev.name;
+      if (state.sync) leaveRoom();
+      persist();
+      return connect(cfg.u, cfg.r, false).then(function (r) { render(); return tell(r.msg); });
     });
   }
-  $('syncStart').addEventListener('click', function () {
-    var cfg = parseJoin($('syncUrl').value);
-    if (cfg) { joinWith(cfg); return; } // 参加用リンクが貼り付けられた
-    startSync($('syncUrl').value, $('syncPass').value);
-  });
-  $('syncStop').addEventListener('click', function () {
-    if (!confirm('共有をやめますか?\nこの端末のデータは残りますが、以後は他の端末と同期されません。' + (pendingCount() ? '\n\n【注意】まだ送信できていない変更が' + pendingCount() + '件あります。' : ''))) return;
+  function leaveRoom() {
+    var o = {}; o['members/' + state.dev.id] = null;
+    roomPatch(o).catch(function () {});
     closeStream();
     state.sync = null; remote = {}; remoteFull = false;
-    save(); render();
+    save();
+  }
+  $('syncStart').addEventListener('click', function () {
+    var v = $('syncUrl').value;
+    if (/#join=/.test(v)) { // 参加用リンクが貼り付けられた
+      var cfg = parseJoin(v);
+      if (cfg) joinWith(cfg); else syncSay('参加用リンクを読み取れませんでした。リンクが途中で切れていないか確認してください。', true);
+      return;
+    }
+    connect(v, randomRoom(), true);
+  });
+  $('syncStop').addEventListener('click', function () {
+    if (!confirm('共有をやめますか?\nこの端末のデータは残りますが、以後は他の端末と同期されません。'
+      + (isOwner() ? '\n\n【注意】このスマホは発行元です。やめている間は、参加者の確認や設定の許可ができません(同じ参加用リンクを開けば発行元として戻れます)。' : '')
+      + (pendingCount() ? '\n\n【注意】まだ送信できていない変更が' + pendingCount() + '件あります。' : ''))) return;
+    leaveRoom();
+    render();
     syncSay('共有をやめました。', false);
   });
   $('syncNow').addEventListener('click', function () {
     syncSay('同期しています…', false);
-    pull().then(function () { push(); syncSay(syncErr ? '通信できませんでした。記録はこの端末に保存されています。' : '同期しました。', syncErr); });
+    pull().then(function () { push(); registerMember(); syncSay(syncErr ? '通信できませんでした。記録はこの端末に保存されています。' : '同期しました。', syncErr); });
   });
   function joinLink() {
-    var json = JSON.stringify({ u: state.sync.url, p: state.sync.pass });
+    var json = JSON.stringify({ u: state.sync.url, r: state.sync.room });
     var b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     return location.href.split('#')[0] + '#join=' + b64;
   }
@@ -1712,8 +1823,12 @@
     function fallback() { ta.focus(); ta.select(); var done = false; try { done = document.execCommand('copy'); } catch (e) {} if (done) ok(); else syncSay('コピーできませんでした。下のリンクを長押しして選択・コピーしてください。', true); }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(ok, fallback); else fallback();
   });
+  var nameTimer = null;
   $('devName').value = state.dev.name;
-  $('devName').addEventListener('input', function () { state.dev.name = this.value.trim().slice(0, 10); persist(); });
+  $('devName').addEventListener('input', function () {
+    state.dev.name = this.value.trim().slice(0, 10); persist();
+    clearTimeout(nameTimer); nameTimer = setTimeout(registerMember, 800); // 発行元の一覧にも反映
+  });
 
   // 参加用リンクから開いたとき(アプリを開いたままリンクを踏んだ場合も含む)
   function handleJoinLink() {
@@ -1733,6 +1848,7 @@
     tick++;
     if (pendingCount()) push();
     if (tick % 4 === 0 || syncErr) pull();
+    if (tick % 4 === 0) registerMember(); // 最終通信の時刻を更新
   }, 15000);
   window.addEventListener('online', function () { if (state.sync) { pull().then(push); } });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && state.sync) { pull().then(push); if (!es || es.readyState === 2) openStream(); } });
@@ -1742,7 +1858,7 @@
 
   takeSnap();
   render();
-  if (state.sync) { openStream(); pull().then(push); }
+  if (state.sync) { openStream(); pull().then(function () { push(); registerMember(); }); }
 })();
 </script>
 </body>
