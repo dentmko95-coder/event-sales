@@ -172,6 +172,15 @@
   #syncBar { grid-column: 1 / -1; font-size: 12px; font-weight: 700; border-top: 1px solid rgba(255,255,255,.35); padding-top: 4px; }
   #syncBar.warn { color: #ffd9d9; }
 
+  /* 画面内の確認(アプリ内ブラウザでも必ず表示される) */
+  #modal { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #modal[hidden] { display: none; }
+  #modal .box { background: #fff; border-radius: 10px; padding: 18px 16px; width: 100%; max-width: 420px; }
+  #modalText { margin: 0 0 14px; font-size: 17px; font-weight: 700; white-space: pre-wrap; }
+  #modal .row { grid-template-columns: 1fr 1fr; }
+  #modal .row.one { grid-template-columns: 1fr; }
+  #modal .btn { height: 60px; font-size: 17px; }
+
   /* タブ */
   nav {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
@@ -335,9 +344,10 @@
     <label class="f" for="devName">この端末の名前 <span>任意・明細に表示(例: A、田中)</span></label>
     <input type="text" id="devName" maxlength="10" autocomplete="off">
     <div id="syncForm">
-      <label class="f" for="syncUrl">データベースのURL <span>Firebase Realtime Database</span></label>
-      <input type="text" id="syncUrl" inputmode="url" placeholder="https://～.firebasedatabase.app" autocapitalize="off" autocomplete="off" spellcheck="false">
-      <label class="f" for="syncPass">合言葉 <span>8文字以上・全員同じもの</span></label>
+      <label class="f" for="syncUrl">参加用リンク、またはデータベースのURL</label>
+      <input type="text" id="syncUrl" inputmode="url" placeholder="受け取ったリンクを貼り付け" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <p class="note">参加する側:受け取った参加用リンクをここに貼り付けて下のボタンを押すだけで参加できます(合言葉の入力は不要)。</p>
+      <label class="f" for="syncPass">合言葉 <span>共有を始める側のみ・8文字以上</span></label>
       <input type="text" id="syncPass" maxlength="60" autocapitalize="off" autocomplete="off" spellcheck="false">
       <button type="button" class="btn fill wide" id="syncStart">共有を始める/参加する</button>
     </div>
@@ -352,8 +362,19 @@
     <h2>データ</h2>
     <p class="note" id="dataNote">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
+    <p class="note" id="appVersion">バージョン: 2026-11-28 第13版</p>
   </section>
 </main>
+
+<div id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalText">
+  <div class="box">
+    <p id="modalText"></p>
+    <div class="row" id="modalBtns">
+      <button type="button" class="btn" id="modalCancel">やめる</button>
+      <button type="button" class="btn fill" id="modalOk">OK</button>
+    </div>
+  </div>
+</div>
 
 <nav>
   <button type="button" data-tab="rec" class="on">記録</button>
@@ -1582,37 +1603,92 @@
     return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)$/i.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(u);
   }
   function syncSay(text, isErr) { $('syncMsg').textContent = text; $('syncMsg').style.color = isErr ? 'var(--danger)' : ''; }
+  // 画面内の確認・お知らせ(confirm が出ないアプリ内ブラウザでも動く)
+  var modalDone = null;
+  function modal(text, okLabel, cancelLabel) {
+    return new Promise(function (resolve) {
+      if (modalDone) modalDone(false);
+      $('modalText').textContent = text;
+      $('modalOk').textContent = okLabel || 'OK';
+      $('modalCancel').textContent = cancelLabel || 'やめる';
+      $('modalCancel').hidden = cancelLabel === null;
+      $('modalBtns').className = 'row' + (cancelLabel === null ? ' one' : '');
+      $('modal').hidden = false;
+      modalDone = function (v) { modalDone = null; $('modal').hidden = true; resolve(v); };
+    });
+  }
+  function tell(text) { return modal(text, '閉じる', null); }
+  $('modalOk').addEventListener('click', function () { if (modalDone) modalDone(true); });
+  $('modalCancel').addEventListener('click', function () { if (modalDone) modalDone(false); });
+
+  // 参加用リンク(…#join=xxxx)から接続先と合言葉を取り出す
+  function parseJoin(text) {
+    var m = /#join=([A-Za-z0-9_-]+)/.exec(String(text || ''));
+    if (!m) return null;
+    try {
+      var b = m[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (b.length % 4) b += '=';
+      var cfg = JSON.parse(decodeURIComponent(escape(atob(b))));
+      if (cfg && typeof cfg.u === 'string' && typeof cfg.p === 'string') return { u: cfg.u.trim().replace(/\/+$/, ''), p: cfg.p.trim() };
+    } catch (e) {}
+    return null;
+  }
+
   var starting = false;
+  // 共有を始める/参加する。結果を {ok, msg} で返す
   function startSync(url, pass) {
-    if (starting) return;
+    function fail(msg) { syncSay(msg, true); return Promise.resolve({ ok: false, msg: msg }); }
+    if (starting) return Promise.resolve({ ok: false, msg: '接続を確認しています…' });
     url = String(url || '').trim().replace(/\/+$/, '');
     pass = String(pass || '').trim();
-    if (!validDbUrl(url)) { syncSay('データベースのURLを確認してください(https://～.firebasedatabase.app または https://～.firebaseio.com)。', true); return; }
-    if (pass.length < 8) { syncSay('合言葉は8文字以上にしてください。', true); return; }
+    if (!validDbUrl(url)) return fail('データベースのURLを確認してください(https://～.firebasedatabase.app または https://～.firebaseio.com)。参加する場合は、受け取った参加用リンクをそのまま貼り付けてください。');
+    if (pass.length < 8) return fail('合言葉は8文字以上にしてください。');
     var room = sha256('event-sales|' + pass);
     starting = true;
     syncSay('接続を確認しています…', false);
-    getJson(url + '/rooms/' + room + '.json').then(function (data) {
-      starting = false;
+    return getJson(url + '/rooms/' + room + '.json').then(function (data) {
       data = data && typeof data === 'object' ? data : {};
       var there = Object.keys(data.sales || {}).filter(function (id) { return data.sales[id] && !data.sales[id].del; }).length;
       var isNew = !data.meta;
-      if (!isNew && state.sales.length && !confirm('この端末にある販売' + state.sales.length + '件を、共有データ(販売' + there + '件)に合流させます。よろしいですか?\n\n合流させたくない場合はキャンセルし、先に「全データ削除」をしてください。')) { syncSay('参加をやめました。', false); return; }
-      state.sync = { url: url, room: room, pass: pass };
-      state.dirty = { sales: {}, weather: {}, meta: false }; state.tomb = { sales: {}, weather: {} };
-      takeSnap();
-      remote = data; remoteFull = true; joining = !isNew; lastSyncAt = Date.now(); syncErr = false;
-      mergeRemote();
-      openStream();
-      $('syncPass').value = '';
-      refreshInputs(); render();
-      syncSay(isNew ? '共有を始めました。「参加用リンクをコピー」で他のスマホに送ってください。' : '共有データに参加しました(販売' + state.sales.length + '件)。単価などの設定は共有データのものに合わせました。', false);
+      var ask = !isNew && state.sales.length
+        ? modal('このスマホにある販売' + state.sales.length + '件を、共有データ(販売' + there + '件)に合流させます。よろしいですか?\n\n合流させたくない場合は「やめる」を押し、先に「全データ削除」をしてください。', '合流して参加', 'やめる')
+        : Promise.resolve(true);
+      return ask.then(function (yes) {
+        starting = false;
+        if (!yes) { syncSay('参加をやめました。', false); return { ok: false, msg: '参加をやめました。' }; }
+        state.sync = { url: url, room: room, pass: pass };
+        state.dirty = { sales: {}, weather: {}, meta: false }; state.tomb = { sales: {}, weather: {} };
+        takeSnap();
+        remote = data; remoteFull = true; joining = !isNew; lastSyncAt = Date.now(); syncErr = false;
+        mergeRemote();
+        openStream();
+        $('syncPass').value = ''; $('syncUrl').value = '';
+        refreshInputs(); render();
+        var msg = isNew ? '共有を始めました。「参加用リンクをコピー」で他のスマホに送ってください。' : '共有データに参加しました(販売' + state.sales.length + '件)。単価などの設定は共有データのものに合わせました。';
+        syncSay(msg, false);
+        return { ok: true, msg: msg };
+      });
     }, function () {
       starting = false;
-      syncSay('データベースに接続できませんでした。URL、Firebase側のルール設定、電波を確認してください。', true);
+      return fail('データベースに接続できませんでした。電波を確認して、もう一度お試しください。(共有を始める側は、URLとFirebaseのルール設定も確認してください)');
     });
   }
-  $('syncStart').addEventListener('click', function () { startSync($('syncUrl').value, $('syncPass').value); });
+  // リンクで参加(確認 → 参加 → 結果を画面中央に表示)
+  function joinWith(cfg) {
+    if (state.sync && state.sync.url === cfg.u && state.sync.pass === cfg.p) return tell('このスマホは、すでにこの共有データに参加しています。');
+    var q = state.sync ? 'このスマホはすでに別の共有データに参加しています。リンクの共有データに切り替えますか?'
+      : '共有データに参加しますか?\n\n参加すると、このスマホの記録が他の参加者と共有されます。';
+    return modal(q, '参加する', 'やめる').then(function (yes) {
+      if (!yes) return;
+      if (state.sync) { closeStream(); state.sync = null; remote = {}; remoteFull = false; save(); }
+      return startSync(cfg.u, cfg.p).then(function (r) { render(); return tell(r.msg); });
+    });
+  }
+  $('syncStart').addEventListener('click', function () {
+    var cfg = parseJoin($('syncUrl').value);
+    if (cfg) { joinWith(cfg); return; } // 参加用リンクが貼り付けられた
+    startSync($('syncUrl').value, $('syncPass').value);
+  });
   $('syncStop').addEventListener('click', function () {
     if (!confirm('共有をやめますか?\nこの端末のデータは残りますが、以後は他の端末と同期されません。' + (pendingCount() ? '\n\n【注意】まだ送信できていない変更が' + pendingCount() + '件あります。' : ''))) return;
     closeStream();
@@ -1641,20 +1717,11 @@
 
   // 参加用リンクから開いたとき(アプリを開いたままリンクを踏んだ場合も含む)
   function handleJoinLink() {
-    var m = /^#join=([A-Za-z0-9_-]+)$/.exec(location.hash || '');
-    if (!m) return;
-    var cfg = null;
-    try { cfg = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) {}
+    if (!/#join=/.test(location.hash || '')) return;
+    var cfg = parseJoin(location.hash);
     try { history.replaceState(null, '', location.href.split('#')[0]); } catch (e) {}
-    if (!cfg || typeof cfg.u !== 'string' || typeof cfg.p !== 'string') return;
-    var same = state.sync && state.sync.url === cfg.u.replace(/\/+$/, '') && state.sync.pass === cfg.p;
-    if (same) return;
-    setTimeout(function () {
-      if (state.sync && !confirm('この端末はすでに別の共有データに参加しています。リンクの共有データに切り替えますか?')) return;
-      if (!state.sync && !confirm('共有データに参加しますか?\n参加すると、このスマホの記録が他の参加者と共有されます。')) return;
-      if (state.sync) { closeStream(); state.sync = null; save(); }
-      startSync(cfg.u, cfg.p);
-    }, 0);
+    if (!cfg) { tell('参加用リンクを読み取れませんでした。リンクが途中で切れていないか確認し、もう一度送ってもらってください。'); return; }
+    joinWith(cfg);
   }
   handleJoinLink();
   window.addEventListener('hashchange', handleJoinLink);
