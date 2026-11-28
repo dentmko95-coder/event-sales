@@ -384,7 +384,7 @@
     <p class="note" id="dataNote">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
     </div>
-    <p class="note" id="appVersion">バージョン: 2026-11-28 第18版</p>
+    <p class="note" id="appVersion">バージョン: 2026-11-28 第19版</p>
   </section>
 </main>
 
@@ -1552,6 +1552,7 @@
   // 届いたデータをこの端末のデータに合わせる
   function mergeRemote() {
     if (!state.sync) return;
+    if (remoteFull && isKicked()) { kickedOut(); return; }
     var changed = false;
     KINDS.forEach(function (kind) {
       var rem = remote[kind] && typeof remote[kind] === 'object' ? remote[kind] : {};
@@ -1623,8 +1624,21 @@
     applyAccess();
     return fetch(roomUrl(), { method: 'PATCH', body: JSON.stringify(obj) }).then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); });
   }
+  function isKicked() { return !!(remote.kicked && typeof remote.kicked === 'object' && remote.kicked[state.dev.id]); }
+  // 発行元に外されたとき:共有を切り、このスマホに残る共有データも消す
+  function kickedOut() {
+    closeStream();
+    state.sync = null; remote = {}; remoteFull = false;
+    state.sales = []; state.weather = []; state.expenses = [];
+    state.settings = normSettings({});
+    state.counted = ''; state.sqActual = ''; state.endedAt = null; state.confirmed = null; state.metaU = 0;
+    state.dirty = { sales: {}, weather: {}, meta: false }; state.tomb = { sales: {}, weather: {} };
+    takeSnap(); persist();
+    refreshInputs(); render();
+    tell('発行元により、共有から外されました。\n\nこのスマホに残っていた共有データ(販売の記録・設定)は削除しました。');
+  }
   function registerMember() {
-    if (!state.sync) return;
+    if (!state.sync || isKicked()) return;
     var o = {};
     o['members/' + state.dev.id] = { name: state.dev.name || '', at: state.sync.joinedAt || Date.now(), seen: Date.now() };
     roomPatch(o).catch(function () {});
@@ -1635,9 +1649,11 @@
     if (!isOwner()) return;
     var mem = remote.members && typeof remote.members === 'object' ? remote.members : {};
     var perms = remote.perms && typeof remote.perms === 'object' ? remote.perms : {};
-    var ids = Object.keys(mem).filter(function (id) { return mem[id] && typeof mem[id] === 'object' && id !== state.dev.id; })
+    var kicked = remote.kicked && typeof remote.kicked === 'object' ? remote.kicked : {};
+    var out = Object.keys(kicked).filter(function (id) { return kicked[id]; });
+    var ids = Object.keys(mem).filter(function (id) { return mem[id] && typeof mem[id] === 'object' && id !== state.dev.id && !kicked[id]; })
       .sort(function (a, b) { return (Number(mem[a].at) || 0) - (Number(mem[b].at) || 0); });
-    if (!ids.length) { ul.appendChild(el('li', 'empty', 'まだ参加者はいません。参加用リンクを送ってください。')); return; }
+    if (!ids.length) ul.appendChild(el('li', 'empty', 'まだ参加者はいません。参加用リンクを送ってください。'));
     ids.forEach(function (id) {
       var m = mem[id], on = perms[id] === true;
       var li = el('li'), l1 = el('div', 'l1');
@@ -1653,9 +1669,43 @@
         renderSync();
       };
       l1.appendChild(b);
+      var k = el('button', 'mini del', '外す');
+      k.type = 'button';
+      k.onclick = function () {
+        var nm = String(m.name || '(名前なし)').slice(0, 10);
+        modal(nm + ' さんを共有から外しますか?\n\n外すと、相手のスマホでは共有が切れ、相手のスマホに残っている共有データ(販売の記録・設定)も削除されます。この人がすでに記録した販売は、共有データに残ります。', '外す', 'やめる').then(function (yes) {
+          if (!yes) return;
+          var o = {};
+          o['kicked/' + id] = { name: nm, at: Date.now() };
+          o['members/' + id] = null; o['perms/' + id] = null;
+          roomPatch(o).then(function () { syncSay(nm + ' さんを共有から外しました。', false); },
+            function () { syncSay('通信できず、外せませんでした。電波を確認してもう一度押してください。', true); pull(); });
+          renderSync();
+        });
+      };
+      l1.appendChild(k);
       li.appendChild(l1);
       var at = Number(m.at) || 0, seen = Number(m.seen) || 0;
       li.appendChild(el('div', 'note', '参加 ' + (at ? hm(at) : '—') + ' / 最終通信 ' + (seen ? hm(seen) : '—')));
+      ul.appendChild(li);
+    });
+    // 外した人(同じスマホからは再参加できない)。「戻す」で再参加できるようにする
+    out.forEach(function (id) {
+      var nm = String((kicked[id] && kicked[id].name) || '(名前なし)').slice(0, 10);
+      var li = el('li'), l1 = el('div', 'l1');
+      var name = el('span', 'm', nm);
+      name.appendChild(el('span', 'src', '外した参加者'));
+      l1.appendChild(name);
+      var b = el('button', 'mini', '戻す');
+      b.type = 'button';
+      b.onclick = function () {
+        var o = {}; o['kicked/' + id] = null;
+        roomPatch(o).then(function () { syncSay(nm + ' さんが再び参加できるようにしました。参加用リンクをもう一度開いてもらってください。', false); },
+          function () { syncSay('通信できず、変更できませんでした。', true); pull(); });
+        renderSync();
+      };
+      l1.appendChild(b);
+      li.appendChild(l1);
       ul.appendChild(li);
     });
   }
@@ -1755,6 +1805,7 @@
       data = data && typeof data === 'object' ? data : {};
       var there = Object.keys(data.sales || {}).filter(function (id) { return data.sales[id] && !data.sales[id].del; }).length;
       var empty = !data.owner && !data.meta && !data.sales;
+      if (!create && data.kicked && data.kicked[state.dev.id]) { starting = false; return fail('このスマホは発行元により共有から外されているため、参加できません。発行元に確認してください。'); }
       if (!create && empty) { starting = false; return fail('この参加用リンクの共有データが見つかりません。発行元に新しいリンクを送ってもらってください。'); }
       var ask = !create && state.sales.length
         ? modal('このスマホにある販売' + state.sales.length + '件を、共有データ(販売' + there + '件)に合流させます。よろしいですか?\n\n合流させたくない場合は「やめる」を押し、先に「全データ削除」をしてください。', '合流して参加', 'やめる')
