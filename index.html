@@ -169,6 +169,9 @@
   #final table td:last-child { font-weight: 800; white-space: nowrap; }
   #finalWarn { color: var(--danger); font-weight: 700; font-size: 14px; margin: 6px 0 0; }
 
+  #syncBar { grid-column: 1 / -1; font-size: 12px; font-weight: 700; border-top: 1px solid rgba(255,255,255,.35); padding-top: 4px; }
+  #syncBar.warn { color: #ffd9d9; }
+
   /* タブ */
   nav {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
@@ -189,6 +192,7 @@
   <div><div class="lbl">合計杯数</div><div class="val num" id="sCups">0杯</div><div class="det num" id="sCupsDet">有料0 / 無料0</div></div>
   <div><div class="lbl">合計売上(税込)</div><div class="val num" id="sSales">0円</div><div class="det num" id="sSalesDet">現金0 / Sq 0</div></div>
   <div><div class="lbl">残り杯数</div><div class="val num" id="sLeft">—</div><div class="det num" id="sLeftDet">用意 未設定</div></div>
+  <div id="syncBar" hidden></div>
 </header>
 
 <main>
@@ -326,8 +330,27 @@
     <button type="button" class="btn wide" id="expAdd">経費の行を追加</button>
     <dl class="kv" style="margin-top:10px"><dt>その他経費 合計</dt><dd class="num" id="expTotal"></dd></dl>
 
+    <h2>データ共有(複数のスマホで同じデータ)</h2>
+    <p class="note" id="syncInfo"></p>
+    <label class="f" for="devName">この端末の名前 <span>任意・明細に表示(例: A、田中)</span></label>
+    <input type="text" id="devName" maxlength="10" autocomplete="off">
+    <div id="syncForm">
+      <label class="f" for="syncUrl">データベースのURL <span>Firebase Realtime Database</span></label>
+      <input type="text" id="syncUrl" inputmode="url" placeholder="https://～.firebasedatabase.app" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <label class="f" for="syncPass">合言葉 <span>8文字以上・全員同じもの</span></label>
+      <input type="text" id="syncPass" maxlength="60" autocapitalize="off" autocomplete="off" spellcheck="false">
+      <button type="button" class="btn fill wide" id="syncStart">共有を始める/参加する</button>
+    </div>
+    <div id="syncOn" hidden>
+      <button type="button" class="btn fill wide" id="syncLink">参加用リンクをコピー</button>
+      <textarea id="syncLinkText" readonly hidden style="height:96px" aria-label="参加用リンク"></textarea>
+      <button type="button" class="btn wide" id="syncNow">今すぐ同期</button>
+      <button type="button" class="btn danger wide" id="syncStop">共有をやめる(この端末のデータは残す)</button>
+    </div>
+    <p id="syncMsg" class="note" role="status" aria-live="polite" style="font-weight:700"></p>
+
     <h2>データ</h2>
-    <p class="note">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
+    <p class="note" id="dataNote">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
   </section>
 </main>
@@ -352,8 +375,38 @@
   var $ = function (id) { return document.getElementById(id); };
 
   // ---------- 保存 ----------
+  function normSettings(src) {
+    var o = {}, k;
+    src = src && typeof src === 'object' ? src : {};
+    for (k in DEFAULTS) {
+      var v = Number(src[k]);
+      o[k] = (isFinite(v) && v >= 0 && src[k] !== '' && src[k] != null) ? Math.floor(v) : DEFAULTS[k];
+    }
+    o.leftover = src.leftover === 'takehome' ? 'takehome' : 'discard';
+    var rate = Number(src.sqRate);
+    o.sqRate = isFinite(rate) && rate > 0 && rate <= 100 ? Math.round(rate * 100) / 100 : 0;
+    o.start = /^([01]\d|2[0-3]):[0-5]\d$/.test(src.start || '') ? src.start : '10:00';
+    return o;
+  }
+  function toArr(v) { // 配列、または {0:..,1:..} 形式を配列にする
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') return Object.keys(v).map(function (k) { return v[k]; });
+    return [];
+  }
+  function normExpenses(list) {
+    return toArr(list).filter(function (e) { return e && typeof e === 'object'; }).map(function (e) {
+      var a = Math.floor(Number(e.amount));
+      return { id: e.id || newId(), name: String(e.name || ''), amount: isFinite(a) && a > 0 ? a : 0 };
+    });
+  }
+  function normConfirmed(c) {
+    if (!c || typeof c !== 'object' || !c.lines) return null;
+    var lines = toArr(c.lines).map(function (l) { l = toArr(l); return [String(l[0] == null ? '' : l[0]), String(l[1] == null ? '' : l[1])]; });
+    return lines.length ? { at: Number(c.at) || 0, lines: lines } : null;
+  }
   function load() {
-    var s = { settings: {}, sales: [], weather: [], counted: '', expenses: null, confirmed: null, endedAt: null, sqActual: '' };
+    var s = { settings: {}, sales: [], weather: [], counted: '', expenses: null, confirmed: null, endedAt: null, sqActual: '',
+      sync: null, dev: null, metaU: 0, tomb: { sales: {}, weather: {} }, dirty: { sales: {}, weather: {}, meta: false } };
     try {
       var raw = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (raw && typeof raw === 'object') {
@@ -364,33 +417,38 @@
         if (typeof raw.endedAt === 'number') s.endedAt = raw.endedAt;
         if (raw.sqActual != null) s.sqActual = String(raw.sqActual);
         if (Array.isArray(raw.expenses)) s.expenses = raw.expenses;
-        if (raw.confirmed && Array.isArray(raw.confirmed.lines)) s.confirmed = raw.confirmed;
+        s.confirmed = normConfirmed(raw.confirmed);
+        if (raw.sync && typeof raw.sync.url === 'string' && typeof raw.sync.room === 'string') s.sync = { url: raw.sync.url, room: raw.sync.room, pass: String(raw.sync.pass || '') };
+        if (raw.dev && typeof raw.dev.id === 'string') s.dev = { id: raw.dev.id, name: String(raw.dev.name || '') };
+        if (typeof raw.metaU === 'number') s.metaU = raw.metaU;
+        ['sales', 'weather'].forEach(function (k) {
+          if (raw.tomb && raw.tomb[k] && typeof raw.tomb[k] === 'object') s.tomb[k] = raw.tomb[k];
+          if (raw.dirty && raw.dirty[k] && typeof raw.dirty[k] === 'object') s.dirty[k] = raw.dirty[k];
+        });
+        if (raw.dirty && raw.dirty.meta) s.dirty.meta = true;
       }
     } catch (e) { /* 壊れたデータは無視して初期状態 */ }
-    for (var k in DEFAULTS) {
-      var v = Number(s.settings[k]);
-      s.settings[k] = (isFinite(v) && v >= 0 && s.settings[k] !== '' && s.settings[k] != null) ? Math.floor(v) : DEFAULTS[k];
-    }
     // 旧形式(その他経費が1つの金額)からの引き継ぎ
     if (!s.expenses) {
       var old = Math.floor(Number(s.settings.expense));
       s.expenses = old > 0 ? [{ id: newId(), name: 'その他経費', amount: old }] : [];
     }
-    delete s.settings.expense;
-    s.expenses = s.expenses.filter(function (e) { return e && typeof e === 'object'; }).map(function (e) {
-      var a = Math.floor(Number(e.amount));
-      return { id: e.id || newId(), name: String(e.name || ''), amount: isFinite(a) && a > 0 ? a : 0 };
-    });
-    if (s.settings.leftover !== 'takehome') s.settings.leftover = 'discard';
-    var rate = Number(s.settings.sqRate);
-    s.settings.sqRate = isFinite(rate) && rate > 0 && rate <= 100 ? Math.round(rate * 100) / 100 : 0;
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.settings.start || '')) s.settings.start = '10:00';
+    s.settings = normSettings(s.settings);
+    s.expenses = normExpenses(s.expenses);
+    if (!s.dev) s.dev = { id: 'd' + newId(), name: '' };
     return s;
   }
-  function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
-  function save() {
+  function newId() { return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function persist() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
     catch (e) { alert('保存に失敗しました。ブラウザの空き容量やプライベートモードを確認してください。'); return false; }
+  }
+  // 保存。共有中は、前回保存からの変更(追加・修正・削除)を調べて送信待ちにする
+  function save() {
+    trackChanges();
+    var ok = persist();
+    if (state.sync) schedulePush();
+    return ok;
   }
 
   // ---------- 表示用 ----------
@@ -522,11 +580,13 @@
     $('pCash').textContent = qty + '杯 ' + yen(qty * s.price);
     $('pSq').textContent = qty + '杯 ' + yen(qty * s.price);
     $('pFree').textContent = qty + '杯 0円';
-    $('undo').disabled = state.sales.length === 0;
+    $('undo').disabled = mySales().length === 0;
+    $('undo').textContent = state.sync ? '取り消し(この端末の直前の1件)' : '取り消し(直前の1件)';
 
     renderList();
     renderWx();
     renderEnd();
+    renderSync();
     renderHourly(c);
 
     $('cFloat').textContent = yen(s.float);
@@ -700,6 +760,7 @@
       l1.appendChild(el('span', 't num', hm(r.ts)));
       var mm = el('span', 'm', label(r.method) + ' ' + r.qty + '杯');
       if (r.wx) mm.appendChild(el('span', 'src', wxText(r.wx, r.temp)));
+      if (state.sync && r.by) mm.appendChild(el('span', 'src', r.by));
       l1.appendChild(mm);
       l1.appendChild(el('span', 'a num', yen(r.amount)));
       var l2 = el('div', 'l2');
@@ -826,13 +887,14 @@
     var price = state.settings.price;
     var memo = $('memo').value.replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
     var r = {
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      id: newId(),
       ts: Date.now(),
       method: method,
       qty: qty,
       amount: method === '無料' ? 0 : qty * price,
       memo: memo,
-      wx: '', temp: ''
+      wx: '', temp: '',
+      dev: state.dev.id, by: state.dev.name
     };
     var before = state.sales.reduce(function (a, x) { return a + x.qty; }, 0);
     state.sales.push(r);
@@ -868,9 +930,13 @@
 
   $('memo').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); this.blur(); } });
 
+  function mySales() { // この端末で記録した販売(端末情報のない古い記録も含む)
+    return state.sales.filter(function (r) { return !r.dev || r.dev === state.dev.id; });
+  }
   $('undo').addEventListener('click', function () {
-    if (!state.sales.length) return;
-    var last = state.sales.reduce(function (a, b) { return b.ts >= a.ts ? b : a; });
+    var mine = mySales();
+    if (!mine.length) return;
+    var last = mine.reduce(function (a, b) { return b.ts >= a.ts ? b : a; });
     state.sales = state.sales.filter(function (x) { return x.id !== last.id; });
     save(); render();
     say('取り消しました: ' + describe(last), true);
@@ -1047,7 +1113,7 @@
       var end = Math.max(now, last);
       pts.forEach(function (p) {
         if (p.ts < Math.floor(from / HOUR) * HOUR || p.ts > end || have[Math.floor(p.ts / HOUR)]) return;
-        state.weather.push({ id: newId(), ts: p.ts, weather: p.weather, temp: p.temp, src: 'backfill' });
+        state.weather.push({ id: 'bf' + p.ts, ts: p.ts, weather: p.weather, temp: p.temp, src: 'backfill' }); // 同じ時刻は同じidにして、複数台で重複させない
       });
       if (wxEdit) endWxEdit();
       endBusy = false; $('endBtn').disabled = false;
@@ -1098,9 +1164,10 @@
 
   // 設定
   var FIELDS = { setPrice: 'price', setStock: 'stock', setFloat: 'float', setCost: 'cost' };
+  function fieldValue(k) { return (k === 'stock' && !state.settings[k]) ? '' : state.settings[k]; }
   Object.keys(FIELDS).forEach(function (id) {
     var k = FIELDS[id], inp = $(id);
-    inp.value = (k === 'stock' && !state.settings[k]) ? '' : state.settings[k];
+    inp.value = fieldValue(k);
     inp.addEventListener('input', function () {
       var n = Number(inp.value);
       if (inp.value.trim() === '') n = (k === 'price' || k === 'float') ? state.settings[k] : 0;
@@ -1108,10 +1175,18 @@
       state.settings[k] = Math.floor(n);
       save(); render();
     });
-    inp.addEventListener('blur', function () {
-      inp.value = (k === 'stock' && !state.settings[k]) ? '' : state.settings[k];
-    });
+    inp.addEventListener('blur', function () { inp.value = fieldValue(k); });
   });
+  // 他の端末から設定が届いたとき、入力欄を新しい値にそろえる(入力中の欄は触らない)
+  function refreshInputs() {
+    function set(id, v) { var e = $(id); if (document.activeElement !== e) e.value = v; }
+    Object.keys(FIELDS).forEach(function (id) { set(id, fieldValue(FIELDS[id])); });
+    set('setSqRate', state.settings.sqRate || '');
+    set('setStart', state.settings.start);
+    set('counted', state.counted);
+    set('sqActual', state.sqActual);
+    if (!$('expRows').contains(document.activeElement)) renderExpRows();
+  }
 
   // Square手数料率
   $('setSqRate').value = state.settings.sqRate || '';
@@ -1216,13 +1291,13 @@
   $('csvAll').addEventListener('click', function () {
     var items = [];
     state.sales.forEach(function (r) {
-      items.push({ ts: r.ts, k: 1, row: [ymd(r.ts), hms(r.ts), '販売', r.method === '無料' ? '無料(試食・関係者)' : r.method, r.qty, r.amount, r.memo || '', r.wx || '', r.temp == null ? '' : r.temp, r.wx ? 'まとめ取得' : ''] });
+      items.push({ ts: r.ts, k: 1, row: [ymd(r.ts), hms(r.ts), '販売', r.method === '無料' ? '無料(試食・関係者)' : r.method, r.qty, r.amount, r.memo || '', r.wx || '', r.temp == null ? '' : r.temp, r.wx ? 'まとめ取得' : '', r.by || ''] });
     });
     state.weather.forEach(function (w) {
-      items.push({ ts: w.ts, k: 0, row: [ymd(w.ts), hms(w.ts), '天気', '', '', '', '', w.weather, w.temp == null ? '' : w.temp, srcLabel(w)] });
+      items.push({ ts: w.ts, k: 0, row: [ymd(w.ts), hms(w.ts), '天気', '', '', '', '', w.weather, w.temp == null ? '' : w.temp, srcLabel(w), ''] });
     });
     items.sort(function (a, b) { return a.ts - b.ts || a.k - b.k; });
-    var rows = [['日付', '時刻', '種別', '支払方法', '数量', '金額(税込・円)', 'メモ', '天気', '気温(℃)', '天気の入力方法']];
+    var rows = [['日付', '時刻', '種別', '支払方法', '数量', '金額(税込・円)', 'メモ', '天気', '気温(℃)', '天気の入力方法', '記録端末']];
     items.forEach(function (it) { rows.push(it.row); });
     download('販売記録_' + stamp() + '.csv', rows);
     $('msg2').textContent = 'CSVを書き出しました(販売' + state.sales.length + '件・天気' + state.weather.length + '件)';
@@ -1246,16 +1321,361 @@
 
   // 全削除
   $('wipe').addEventListener('click', function () {
+    if (state.sync) {
+      if (!confirm('【共有中】販売明細 ' + state.sales.length + '件・天気 ' + state.weather.length + '件を、参加している全員の端末から削除します。よろしいですか?')) return;
+      if (!confirm('本当に削除しますか?全員のデータが消え、元に戻せません。(単価などの設定と経費は残ります)')) return;
+      state.sales = []; state.weather = [];
+      state.counted = ''; state.sqActual = ''; state.endedAt = null; state.confirmed = null;
+      save(); refreshInputs(); render();
+      say('全員の販売明細・天気を削除しました。', true);
+      return;
+    }
     if (!confirm('販売明細 ' + state.sales.length + '件・天気 ' + state.weather.length + '件を含む全データを削除します。よろしいですか?')) return;
     if (!confirm('本当に削除しますか?元に戻せません。(設定・経費・確定した集計も消えます)')) return;
     try { localStorage.removeItem(KEY); } catch (e) {}
     location.reload();
   });
 
-  // 別タブで更新された場合に追従
-  window.addEventListener('storage', function (e) { if (e.key === KEY) { state = load(); renderExpRows(); render(); } });
+  // ====================================================================
+  // データ共有(Firebase Realtime Database / ライブラリなし)
+  //  ・まずこの端末に保存し、つながったときに送る(電波が切れても記録は止めない)
+  //  ・記録1件ごとに更新時刻 u を持ち、新しいほうを採用。削除は「削除済み」の印を送る
+  //  ・合言葉から作った部屋名を知っている端末だけが同じデータを読める
+  // ====================================================================
+  function sha256(str) {
+    function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+    function isPrime(n) { for (var i = 2; i * i <= n; i++) if (n % i === 0) return false; return true; }
+    function frac(x) { return ((x - Math.floor(x)) * 4294967296) | 0; }
+    var K = [], H = [], c, n = 0, i, j;
+    for (c = 2; n < 64; c++) if (isPrime(c)) { if (n < 8) H[n] = frac(Math.pow(c, 1 / 2)); K[n++] = frac(Math.pow(c, 1 / 3)); }
+    var bytes = new TextEncoder().encode(str), len = bytes.length;
+    var blocks = ((len + 8) >> 6) + 1, m = [], w = [];
+    for (i = 0; i < blocks * 16; i++) m[i] = 0;
+    for (i = 0; i < len; i++) m[i >> 2] |= bytes[i] << (24 - (i % 4) * 8);
+    m[len >> 2] |= 0x80 << (24 - (len % 4) * 8);
+    m[blocks * 16 - 1] = len * 8;
+    for (i = 0; i < m.length; i += 16) {
+      var a = H[0], b = H[1], cc = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (j = 0; j < 64; j++) {
+        if (j < 16) w[j] = m[i + j];
+        else {
+          var x = w[j - 15], y = w[j - 2];
+          w[j] = (w[j - 16] + (rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) + w[j - 7] + (rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10))) | 0;
+        }
+        var t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[j] + w[j]) | 0;
+        var t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & cc) ^ (b & cc))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = cc; cc = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + cc) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    return H.map(function (v) { return ('00000000' + (v >>> 0).toString(16)).slice(-8); }).join('');
+  }
 
+  var KINDS = ['sales', 'weather'];
+  function sig(kind, r) { // 更新時刻 u を除いた中身
+    return kind === 'sales'
+      ? JSON.stringify([r.ts, r.method, r.qty, r.amount, r.memo || '', r.wx || '', r.temp == null ? '' : r.temp])
+      : JSON.stringify([r.ts, r.weather, r.temp == null ? '' : r.temp, r.src || '']);
+  }
+  function metaObj() {
+    return { settings: state.settings, expenses: state.expenses, counted: state.counted, sqActual: state.sqActual, endedAt: state.endedAt, confirmed: state.confirmed };
+  }
+  var snap = null; // 前回保存時点の中身(変更の検出用)
+  function takeSnap() {
+    snap = { sales: {}, weather: {}, meta: JSON.stringify(metaObj()) };
+    KINDS.forEach(function (kind) { state[kind].forEach(function (r) { snap[kind][r.id] = sig(kind, r); }); });
+  }
+  function trackChanges() {
+    if (!state.sync) { state.dirty = { sales: {}, weather: {}, meta: false }; state.tomb = { sales: {}, weather: {} }; takeSnap(); return; }
+    var now = Date.now();
+    KINDS.forEach(function (kind) {
+      var prev = snap[kind], cur = {};
+      state[kind].forEach(function (r) {
+        var g = sig(kind, r);
+        cur[r.id] = g;
+        if (prev[r.id] !== g) { r.u = now; state.dirty[kind][r.id] = 1; delete state.tomb[kind][r.id]; }
+      });
+      Object.keys(prev).forEach(function (id) {
+        if (!(id in cur)) { state.tomb[kind][id] = now; state.dirty[kind][id] = 1; }
+      });
+      snap[kind] = cur;
+    });
+    var m = JSON.stringify(metaObj());
+    if (m !== snap.meta) { state.metaU = now; state.dirty.meta = true; snap.meta = m; }
+  }
+  function pendingCount() {
+    return Object.keys(state.dirty.sales).length + Object.keys(state.dirty.weather).length + (state.dirty.meta ? 1 : 0);
+  }
+  function roomUrl() { return state.sync.url + '/rooms/' + state.sync.room + '.json'; }
+
+  // ---- 送信 ----
+  var pushing = false, pushTimer = null, lastSyncAt = 0, syncErr = false;
+  function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 300); }
+  function push() {
+    if (!state.sync || pushing) return;
+    var body = {}, sent = [], n = 0;
+    KINDS.forEach(function (kind) {
+      Object.keys(state.dirty[kind]).forEach(function (id) {
+        var r = state[kind].filter(function (x) { return x.id === id; })[0];
+        var u = r ? (r.u || 1) : (state.tomb[kind][id] || Date.now());
+        if (r) { var o = {}; Object.keys(r).forEach(function (k) { if (k !== 'id' && r[k] != null) o[k] = r[k]; }); o.u = u; body[kind + '/' + id] = o; }
+        else body[kind + '/' + id] = { del: true, u: u };
+        sent.push([kind, id, u]); n++;
+      });
+    });
+    var metaU = state.dirty.meta ? (state.metaU || 1) : 0;
+    if (metaU) { var mo = JSON.parse(JSON.stringify(metaObj())); mo.u = metaU; body.meta = mo; n++; }
+    if (!n) { renderSync(); return; }
+    pushing = true; renderSync();
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 12000);
+    var url = roomUrl();
+    fetch(url, { method: 'PATCH', body: JSON.stringify(body), signal: ctrl ? ctrl.signal : undefined }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      clearTimeout(timer);
+      pushing = false; syncErr = false; lastSyncAt = Date.now();
+      if (!state.sync || roomUrl() !== url) return;
+      sent.forEach(function (x) { // 送信後に変わっていなければ送信待ちから外す
+        var r = state[x[0]].filter(function (y) { return y.id === x[1]; })[0];
+        var u = r ? (r.u || 1) : (state.tomb[x[0]][x[1]] || 0);
+        if (u === x[2] || (!r && !state.tomb[x[0]][x[1]])) delete state.dirty[x[0]][x[1]];
+      });
+      if (metaU && (state.metaU || 1) === metaU) state.dirty.meta = false;
+      persist(); renderSync();
+      if (pendingCount()) schedulePush();
+    }).catch(function () {
+      clearTimeout(timer);
+      pushing = false; syncErr = true; renderSync();
+    });
+  }
+
+  // ---- 受信 ----
+  var remote = {}, remoteFull = false, es = null, mergeTimer = null, joining = false;
+  function setPath(path, data) {
+    var parts = String(path || '/').split('/').filter(Boolean);
+    if (!parts.length) { remote = data && typeof data === 'object' ? data : {}; return; }
+    var o = remote;
+    for (var i = 0; i < parts.length - 1; i++) {
+      if (!o[parts[i]] || typeof o[parts[i]] !== 'object') o[parts[i]] = {};
+      o = o[parts[i]];
+    }
+    if (data == null) delete o[parts[parts.length - 1]]; else o[parts[parts.length - 1]] = data;
+  }
+  function onStream(e) {
+    var d;
+    try { d = JSON.parse(e.data); } catch (err) { return; }
+    if (!d) return;
+    if (e.type === 'put') { setPath(d.path, d.data); if (d.path === '/') remoteFull = true; }
+    else if (d.data && typeof d.data === 'object') Object.keys(d.data).forEach(function (k) { setPath(String(d.path || '/') + '/' + k, d.data[k]); });
+    syncErr = false; lastSyncAt = Date.now();
+    clearTimeout(mergeTimer); mergeTimer = setTimeout(mergeRemote, 60);
+  }
+  function openStream() {
+    closeStream();
+    if (!state.sync || !window.EventSource) return;
+    try {
+      es = new EventSource(roomUrl());
+      es.addEventListener('put', onStream);
+      es.addEventListener('patch', onStream);
+      es.onerror = function () { syncErr = true; renderSync(); }; // 自動で再接続される
+    } catch (e) { es = null; }
+  }
+  function closeStream() { if (es) { es.close(); es = null; } }
+  function pull() { // 全件を取り直す(取りこぼし対策)
+    if (!state.sync) return Promise.resolve();
+    var url = roomUrl();
+    return getJson(url).then(function (data) {
+      if (!state.sync || roomUrl() !== url) return;
+      remote = data && typeof data === 'object' ? data : {};
+      remoteFull = true; syncErr = false; lastSyncAt = Date.now();
+      mergeRemote();
+    }, function () { syncErr = true; renderSync(); });
+  }
+  function fromRemote(kind, id, v) {
+    var ts = Number(v.ts);
+    if (!isFinite(ts)) return null;
+    var temp = v.temp === '' || v.temp == null || !isFinite(Number(v.temp)) ? '' : Number(v.temp);
+    if (kind === 'sales') {
+      var qty = Math.floor(Number(v.qty)), amount = Math.floor(Number(v.amount));
+      if (METHODS.indexOf(v.method) < 0 || !isFinite(qty) || qty < 1 || !isFinite(amount) || amount < 0) return null;
+      return { id: id, ts: ts, method: v.method, qty: qty, amount: amount, memo: String(v.memo || '').slice(0, 100),
+        wx: ['晴', '曇', '雨'].indexOf(v.wx) >= 0 ? v.wx : '', temp: temp, dev: String(v.dev || '-'), by: String(v.by || '').slice(0, 10), u: Number(v.u) || 1 };
+    }
+    if (['晴', '曇', '雨'].indexOf(v.weather) < 0) return null;
+    return { id: id, ts: ts, weather: v.weather, temp: temp, src: ['auto', 'backfill', 'edited'].indexOf(v.src) >= 0 ? v.src : 'manual', u: Number(v.u) || 1 };
+  }
+  // 届いたデータをこの端末のデータに合わせる
+  function mergeRemote() {
+    if (!state.sync) return;
+    var changed = false;
+    KINDS.forEach(function (kind) {
+      var rem = remote[kind] && typeof remote[kind] === 'object' ? remote[kind] : {};
+      var local = {};
+      state[kind].forEach(function (r) { local[r.id] = r; });
+      Object.keys(rem).forEach(function (id) {
+        var v = rem[id];
+        if (!v || typeof v !== 'object') return;
+        var u = Number(v.u) || 1, mine = local[id], tomb = state.tomb[kind][id];
+        if (v.del) {
+          if (mine && (mine.u || 0) > u) { state.dirty[kind][id] = 1; return; } // こちらの修正のほうが新しい
+          if (mine) { delete local[id]; changed = true; }
+          if (!tomb || tomb < u) state.tomb[kind][id] = u;
+          delete state.dirty[kind][id];
+          return;
+        }
+        if (!mine) {
+          if (tomb && tomb >= u) { state.dirty[kind][id] = 1; return; } // こちらで削除済み → 削除を送り直す
+          var rec = fromRemote(kind, id, v);
+          if (rec) { local[id] = rec; delete state.tomb[kind][id]; changed = true; }
+          return;
+        }
+        if (u > (mine.u || 0)) { var r2 = fromRemote(kind, id, v); if (r2) { local[id] = r2; delete state.dirty[kind][id]; changed = true; } }
+        else if ((mine.u || 0) > u) state.dirty[kind][id] = 1;
+      });
+      if (remoteFull) Object.keys(local).forEach(function (id) { if (!rem[id]) state.dirty[kind][id] = 1; }); // まだ送っていない記録
+      if (remoteFull) Object.keys(state.tomb[kind]).forEach(function (id) { if (rem[id] && !rem[id].del) state.dirty[kind][id] = 1; });
+      state[kind] = Object.keys(local).map(function (id) { return local[id]; });
+    });
+    var rm = remote.meta && typeof remote.meta === 'object' ? remote.meta : null;
+    if (rm && (joining || (Number(rm.u) || 1) > (state.metaU || 0))) {
+      state.settings = normSettings(rm.settings);
+      state.expenses = normExpenses(rm.expenses);
+      state.counted = rm.counted != null ? String(rm.counted) : '';
+      state.sqActual = rm.sqActual != null ? String(rm.sqActual) : '';
+      state.endedAt = typeof rm.endedAt === 'number' ? rm.endedAt : null;
+      state.confirmed = normConfirmed(rm.confirmed);
+      state.metaU = Number(rm.u) || 1;
+      state.dirty.meta = false;
+      changed = true;
+    } else if (remoteFull && (!rm || (state.metaU || 0) > (Number(rm.u) || 1))) {
+      if (!state.metaU) state.metaU = 1;
+      state.dirty.meta = true;
+    }
+    if (remoteFull) joining = false;
+    takeSnap();
+    persist();
+    if (changed) { refreshInputs(); render(); } else renderSync();
+    if (pendingCount()) schedulePush();
+  }
+
+  // ---- 状態表示 ----
+  function renderSync() {
+    var on = !!state.sync, bar = $('syncBar');
+    bar.hidden = !on;
+    $('syncForm').hidden = on; $('syncOn').hidden = !on;
+    $('dataNote').textContent = on
+      ? '共有中です。データはこの端末に保存したうえで、参加している全員と同期されます。全データ削除は全員の販売明細・天気を消します。'
+      : 'データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。';
+    if (!on) { $('syncInfo').textContent = '共有していません。この端末だけで記録しています。'; return; }
+    var n = pendingCount(), text;
+    if (n) text = '共有中・未送信 ' + n + '件(' + (syncErr ? '電波待ち。つながると自動で送ります' : '送信中') + ')';
+    else if (syncErr) text = '共有中・通信できません(記録はこの端末に保存。つながると自動で同期)';
+    else text = '共有中・同期済み' + (lastSyncAt ? ' ' + hm(lastSyncAt) : '');
+    bar.textContent = text;
+    bar.className = n || syncErr ? 'warn' : '';
+    $('syncInfo').textContent = text + '。合言葉を知っている端末だけが参加できます。';
+  }
+
+  // ---- 開始・参加・終了 ----
+  function validDbUrl(u) {
+    return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)$/i.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(u);
+  }
+  function syncSay(text, isErr) { $('syncMsg').textContent = text; $('syncMsg').style.color = isErr ? 'var(--danger)' : ''; }
+  var starting = false;
+  function startSync(url, pass) {
+    if (starting) return;
+    url = String(url || '').trim().replace(/\/+$/, '');
+    pass = String(pass || '').trim();
+    if (!validDbUrl(url)) { syncSay('データベースのURLを確認してください(https://～.firebasedatabase.app または https://～.firebaseio.com)。', true); return; }
+    if (pass.length < 8) { syncSay('合言葉は8文字以上にしてください。', true); return; }
+    var room = sha256('event-sales|' + pass);
+    starting = true;
+    syncSay('接続を確認しています…', false);
+    getJson(url + '/rooms/' + room + '.json').then(function (data) {
+      starting = false;
+      data = data && typeof data === 'object' ? data : {};
+      var there = Object.keys(data.sales || {}).filter(function (id) { return data.sales[id] && !data.sales[id].del; }).length;
+      var isNew = !data.meta;
+      if (!isNew && state.sales.length && !confirm('この端末にある販売' + state.sales.length + '件を、共有データ(販売' + there + '件)に合流させます。よろしいですか?\n\n合流させたくない場合はキャンセルし、先に「全データ削除」をしてください。')) { syncSay('参加をやめました。', false); return; }
+      state.sync = { url: url, room: room, pass: pass };
+      state.dirty = { sales: {}, weather: {}, meta: false }; state.tomb = { sales: {}, weather: {} };
+      takeSnap();
+      remote = data; remoteFull = true; joining = !isNew; lastSyncAt = Date.now(); syncErr = false;
+      mergeRemote();
+      openStream();
+      $('syncPass').value = '';
+      refreshInputs(); render();
+      syncSay(isNew ? '共有を始めました。「参加用リンクをコピー」で他のスマホに送ってください。' : '共有データに参加しました(販売' + state.sales.length + '件)。単価などの設定は共有データのものに合わせました。', false);
+    }, function () {
+      starting = false;
+      syncSay('データベースに接続できませんでした。URL、Firebase側のルール設定、電波を確認してください。', true);
+    });
+  }
+  $('syncStart').addEventListener('click', function () { startSync($('syncUrl').value, $('syncPass').value); });
+  $('syncStop').addEventListener('click', function () {
+    if (!confirm('共有をやめますか?\nこの端末のデータは残りますが、以後は他の端末と同期されません。' + (pendingCount() ? '\n\n【注意】まだ送信できていない変更が' + pendingCount() + '件あります。' : ''))) return;
+    closeStream();
+    state.sync = null; remote = {}; remoteFull = false;
+    save(); render();
+    syncSay('共有をやめました。', false);
+  });
+  $('syncNow').addEventListener('click', function () {
+    syncSay('同期しています…', false);
+    pull().then(function () { push(); syncSay(syncErr ? '通信できませんでした。記録はこの端末に保存されています。' : '同期しました。', syncErr); });
+  });
+  function joinLink() {
+    var json = JSON.stringify({ u: state.sync.url, p: state.sync.pass });
+    var b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return location.href.split('#')[0] + '#join=' + b64;
+  }
+  $('syncLink').addEventListener('click', function () {
+    var link = joinLink(), ta = $('syncLinkText');
+    ta.hidden = false; ta.value = link;
+    function ok() { syncSay('参加用リンクをコピーしました。LINEなどで送り、相手のスマホで開いてもらってください。このリンクを知っている人は誰でも参加できます。', false); }
+    function fallback() { ta.focus(); ta.select(); var done = false; try { done = document.execCommand('copy'); } catch (e) {} if (done) ok(); else syncSay('コピーできませんでした。下のリンクを長押しして選択・コピーしてください。', true); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(ok, fallback); else fallback();
+  });
+  $('devName').value = state.dev.name;
+  $('devName').addEventListener('input', function () { state.dev.name = this.value.trim().slice(0, 10); persist(); });
+
+  // 参加用リンクから開いたとき(アプリを開いたままリンクを踏んだ場合も含む)
+  function handleJoinLink() {
+    var m = /^#join=([A-Za-z0-9_-]+)$/.exec(location.hash || '');
+    if (!m) return;
+    var cfg = null;
+    try { cfg = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) {}
+    try { history.replaceState(null, '', location.href.split('#')[0]); } catch (e) {}
+    if (!cfg || typeof cfg.u !== 'string' || typeof cfg.p !== 'string') return;
+    var same = state.sync && state.sync.url === cfg.u.replace(/\/+$/, '') && state.sync.pass === cfg.p;
+    if (same) return;
+    setTimeout(function () {
+      if (state.sync && !confirm('この端末はすでに別の共有データに参加しています。リンクの共有データに切り替えますか?')) return;
+      if (!state.sync && !confirm('共有データに参加しますか?\n参加すると、このスマホの記録が他の参加者と共有されます。')) return;
+      if (state.sync) { closeStream(); state.sync = null; save(); }
+      startSync(cfg.u, cfg.p);
+    }, 0);
+  }
+  handleJoinLink();
+  window.addEventListener('hashchange', handleJoinLink);
+
+  // 定期処理:15秒ごとに未送信を送り直し、60秒ごとに全件を取り直す
+  var tick = 0;
+  setInterval(function () {
+    if (!state.sync) return;
+    tick++;
+    if (pendingCount()) push();
+    if (tick % 4 === 0 || syncErr) pull();
+  }, 15000);
+  window.addEventListener('online', function () { if (state.sync) { pull().then(push); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && state.sync) { pull().then(push); if (!es || es.readyState === 2) openStream(); } });
+
+  // 別タブで更新された場合に追従
+  window.addEventListener('storage', function (e) { if (e.key === KEY) { state = load(); takeSnap(); renderExpRows(); render(); } });
+
+  takeSnap();
   render();
+  if (state.sync) { openStream(); pull().then(push); }
 })();
 </script>
 </body>
