@@ -372,7 +372,7 @@
       <div id="ownerBox" hidden>
         <label class="f">参加者 <span>このスマホ(発行元)にだけ表示</span></label>
         <ul class="list" id="members" style="margin-top:6px"></ul>
-        <p class="note">「設定を許可」した参加者だけに、次の内容が表示されます:設定タブ(単価・原価・経費など)と全データ削除、記録タブの販売終了と天気・気温、集計タブの締めと出力(集計文・CSV)、「今すぐ同期」「共有をやめる」。</p>
+        <p class="note">「設定を許可」した参加者だけに、次の内容が表示されます:設定タブ(単価・原価・経費など)と全データ削除、記録タブの販売終了と天気・気温、集計タブの締めと出力(集計文・CSV)、「今すぐ同期」「共有をやめる」「参加用リンクをコピー」。</p>
       </div>
       <button type="button" class="btn wide" id="syncNow">今すぐ同期</button>
       <button type="button" class="btn danger wide" id="syncStop">共有をやめる(この端末のデータは残す)</button>
@@ -384,7 +384,7 @@
     <p class="note" id="dataNote">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
     </div>
-    <p class="note" id="appVersion">バージョン: 2026-11-28 第17版</p>
+    <p class="note" id="appVersion">バージョン: 2026-11-28 第18版</p>
   </section>
 </main>
 
@@ -1670,7 +1670,7 @@
     // 許可のない参加者には、販売終了・天気の操作、締め、出力も表示しない
     $('recAdmin').hidden = !allowed; $('sumAdmin').hidden = !allowed;
     $('ownerBox').hidden = !isOwner();
-    $('syncLink').hidden = !(on && (isOwner() || !state.sync.owner));
+    $('syncLink').hidden = !(on && allowed); // 発行元と、許可された参加者だけがリンクを取り出せる
     if ($('syncLink').hidden) $('syncLinkText').hidden = true;
     $('dataNote').textContent = on
       ? '共有中です。データはこの端末に保存したうえで、参加している全員と同期されます。全データ削除は全員の販売明細・天気を消します。'
