@@ -50,6 +50,7 @@
     background: var(--navy); color: #fff; font-weight: 700;
   }
   h2:first-child { margin-top: 0; }
+  #recAdmin > h2:first-child, #sumAdmin > h2:first-child, #setData > h2:first-child { margin-top: 20px; }
   .note { font-size: 13px; color: var(--sub); margin: 6px 0; }
 
   /* 数量 */
@@ -228,6 +229,7 @@
     <button type="button" id="undo">取り消し(直前の1件)</button>
     <p id="msg" role="status" aria-live="polite"></p>
 
+    <div id="recAdmin">
     <h2>販売終了・気温のまとめ取得</h2>
     <p class="note" id="endInfo" style="font-weight:700;color:var(--ink);font-size:15px"></p>
     <button type="button" class="btn fill wide" id="endBtn" style="margin-top:0;height:56px">販売終了(気温をまとめて取得)</button>
@@ -250,6 +252,8 @@
     </div>
     <button type="button" class="btn wide" id="wxCancel" hidden>修正をやめる</button>
     <ul class="list" id="wxList" style="margin-top:8px"></ul>
+
+    </div>
 
     <h2>明細(新しい順)</h2>
     <ul class="list" id="list"></ul>
@@ -280,6 +284,7 @@
     <dl class="kv" id="profit"></dl>
     <p class="note" id="profitNote"></p>
 
+    <div id="sumAdmin">
     <h2>締め</h2>
     <dl class="kv">
       <dt>釣り銭準備額</dt><dd class="num" id="cFloat"></dd>
@@ -292,7 +297,6 @@
       <label class="f" for="sqActual">Square手数料の実額(円) <span>任意・Square管理画面の手数料合計</span></label>
       <input type="number" id="sqActual" inputmode="numeric" min="0" step="1" placeholder="未入力なら率で概算">
     </div>
-    <p class="note" id="closeNote" hidden style="font-weight:700;color:var(--ink);font-size:15px;margin-top:12px">「実際に数えた額」と「Square手数料の実額」の入力には、発行元の許可が必要です。</p>
     <dl class="kv" style="margin-top:10px">
       <dt>差額(実際 − 理論)</dt><dd class="num big" id="cDiff">—</dd>
     </dl>
@@ -310,11 +314,12 @@
     <button type="button" class="btn wide" id="csvAll">CSV書き出し(販売明細+天気)</button>
     <p class="note">販売明細と天気の記録を、時刻順に1つのファイルにまとめて書き出します(「種別」列で区別)。</p>
     <p id="msg2" class="note" role="status" aria-live="polite"></p>
+    </div>
   </section>
 
   <!-- 設定 -->
   <section class="tab" id="tab-set">
-    <p class="note" id="permNote" hidden style="font-weight:700;color:var(--ink);font-size:15px">設定の表示には、発行元の許可が必要です。発行元の画面で許可されると、ここに設定が表示されます。</p>
+    <p class="note" id="permNote" hidden style="font-weight:700;color:var(--ink);font-size:15px">設定、販売終了と天気、締め、出力(集計文・CSV)の表示には、発行元の許可が必要です。発行元の画面で許可されると表示されます。</p>
     <div id="setMain">
     <h2>設定</h2>
     <label class="f" for="setPrice">単価(税込・円)</label>
@@ -368,7 +373,7 @@
       <div id="ownerBox" hidden>
         <label class="f">参加者 <span>このスマホ(発行元)にだけ表示</span></label>
         <ul class="list" id="members" style="margin-top:6px"></ul>
-        <p class="note">「設定を許可」した参加者だけに、設定タブの内容(単価・原価・経費など)、全データ削除、締めの入力欄(実際に数えた額・Square手数料の実額)が表示されます。</p>
+        <p class="note">「設定を許可」した参加者だけに、次の内容が表示されます:設定タブ(単価・原価・経費など)と全データ削除、記録タブの販売終了と天気・気温、集計タブの締めと出力(集計文・CSV)。</p>
       </div>
       <button type="button" class="btn wide" id="syncNow">今すぐ同期</button>
       <button type="button" class="btn danger wide" id="syncStop">共有をやめる(この端末のデータは残す)</button>
@@ -380,7 +385,7 @@
     <p class="note" id="dataNote">データはこの端末のこのブラウザ内に保存されます。削除前にCSVを書き出してください。</p>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
     </div>
-    <p class="note" id="appVersion">バージョン: 2026-11-28 第15版</p>
+    <p class="note" id="appVersion">バージョン: 2026-11-28 第16版</p>
   </section>
 </main>
 
@@ -1662,7 +1667,8 @@
     bar.hidden = !on;
     $('syncForm').hidden = on; $('syncOn').hidden = !on;
     $('setMain').hidden = !allowed; $('setData').hidden = !allowed; $('permNote').hidden = allowed;
-    $('closeInputs').hidden = !allowed; $('closeNote').hidden = allowed; // 締めの入力欄も許可制
+    // 許可のない参加者には、販売終了・天気の操作、締め、出力も表示しない
+    $('recAdmin').hidden = !allowed; $('sumAdmin').hidden = !allowed;
     $('ownerBox').hidden = !isOwner();
     $('syncLink').hidden = !(on && (isOwner() || !state.sync.owner));
     if ($('syncLink').hidden) $('syncLinkText').hidden = true;
