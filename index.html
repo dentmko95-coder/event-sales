@@ -193,12 +193,6 @@
   #modal .row.one { grid-template-columns: 1fr; }
   #modal .btn, #editBox .btn { height: 60px; font-size: 17px; }
 
-  /* デモ版の帯 */
-  #demoBar { background: #fff4c2; border-bottom: 2px solid var(--ink); padding: 8px 12px; font-size: 13px; font-weight: 700; display: flex; gap: 10px; align-items: center; }
-  #demoBar[hidden] { display: none; }
-  #demoBar span { flex: 1; }
-  #demoBar button { height: 40px; padding: 0 10px; font-size: 13px; font-weight: 800; background: #fff; border: 2px solid var(--ink); border-radius: 6px; white-space: nowrap; }
-
   /* タブ */
   nav {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
@@ -221,11 +215,6 @@
   <div><div class="lbl">残り杯数</div><div class="val num" id="sLeft">—</div><div class="det num" id="sLeftDet">用意 未設定</div></div>
   <div id="syncBar" hidden></div>
 </header>
-
-<div id="demoBar" hidden>
-  <span>デモ版です。表示されているのは架空のデータで、操作はこの端末の中だけに保存されます。</span>
-  <button type="button" id="demoReset">最初の状態に戻す</button>
-</div>
 
 <main>
   <!-- 記録 -->
@@ -406,10 +395,11 @@
     <input type="file" id="backupFile" accept=".json,application/json" hidden>
     <p class="note">バックアップは、設定・経費・販売明細・天気・締めの内容を1つのファイルに保存します。復元すると、このスマホの今のデータはファイルの内容に置き換わります。</p>
     <p id="backupMsg" class="note" role="status" aria-live="polite" style="font-weight:700"></p>
+    <button type="button" class="btn wide" id="demoReset" hidden>最初の状態に戻す</button>
     <button type="button" class="btn danger wide" id="wipe">全データ削除</button>
     </div>
     <p class="note" id="offlineInfo"></p>
-    <p class="note" id="appVersion">バージョン: 2026-11-28 第21版</p>
+    <p class="note" id="appVersion">バージョン: 2026-11-28 第22版</p>
   </section>
 </main>
 
@@ -464,7 +454,6 @@
 
   var state = load();
   if (DEMO) {
-    document.title = '販売記録(デモ版)';
     var hasData = false;
     try { hasData = localStorage.getItem(KEY) !== null; } catch (e) {}
     if (!hasData) seedDemo();
@@ -2117,12 +2106,12 @@
   window.addEventListener('storage', function (e) { if (e.key === KEY) { state = load(); takeSnap(); renderExpRows(); render(); } });
 
   if (DEMO) {
-    $('demoBar').hidden = false;
+    $('demoReset').hidden = false;
     $('syncSection').hidden = true;   // デモ版ではデータ共有を使わない
     $('offlineInfo').hidden = true;
     $('appVersion').textContent += '(デモ版)';
     $('demoReset').addEventListener('click', function () {
-      modal('デモを最初の状態に戻しますか?\n\nこの端末でデモ版に加えた変更は消えます。(本番のデータには影響しません)', '戻す', 'やめる').then(function (yes) {
+      modal('最初の状態に戻しますか?\n\nこの端末で加えた変更は消えます。', '戻す', 'やめる').then(function (yes) {
         if (!yes) return;
         try { localStorage.removeItem(KEY); } catch (e) {}
         location.reload();
